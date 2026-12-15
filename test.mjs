@@ -1,37 +1,63 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { renderMarkdown, takeSSE, parseJSON, normalizeExtraction, recordContext } from "./lib.js";
-
-// Model output must never inject HTML.
-assert.ok(!renderMarkdown('<img src=x onerror=alert(1)> **b**').includes("<img"));
-assert.equal(renderMarkdown("- a [F1, F2]\n- **b**\n\nok"), '<ul><li>a <a class="ref" href="#fact-F1">F1</a><a class="ref" href="#fact-F2">F2</a></li><li><strong>b</strong></li></ul><p>ok</p>');
-
-// SSE: a chunk split mid-line is kept for the next read.
-const chunk = (t) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] } }] })}`;
-const full = `${chunk("Hel")}\n\n${chunk("lo")}\n\n`;
-const a = takeSSE(full.slice(0, 40));
-const b = takeSSE(a.rest + full.slice(40));
-assert.equal([...a.texts, ...b.texts].join(""), "Hello");
+import { parseJSON, normalizeReading, normalizeVisit, matchPatient, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml } from "./public/lib.js";
+import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
+assert.equal(escapeHtml(`<b a="x">`), "&lt;b a=&quot;x&quot;&gt;");
 
-// Bad model output is coerced, not trusted.
-const n = normalizeExtraction({ document_type: "nope", patient: { sex: "F" }, facts: [{ label: "ER", value: "neg", confidence: 7, category: "x" }, null], flags: ["check"] });
-assert.equal(n.document_type, "other");
-assert.equal(n.patient.sex, null);
-assert.equal(n.facts.length, 1);
-assert.equal(n.facts[0].confidence, 1);
-assert.equal(n.facts[0].category, "other");
-assert.equal(n.flags[0].message, "check");
+// Model output is coerced, not trusted.
+const r = normalizeReading({ patient: { name: "Mrs. Rahima Begum", sex: "F" }, visit_date: "12/12/2026", rx: ["Tab. Napa", { text: " ", conf: 1 }, { text: "Cap. X", conf: 7 }], history: [{ text: "ER: 80%", kind: "zzz" }], flags: ["check"] });
+assert.equal(r.patient.sex, "female"); // from "Mrs."
+assert.equal(r.visit_date, null);
+assert.deepEqual(r.rx.map((l) => [l.text, l.conf]), [["Tab. Napa", 1], ["Cap. X", 1]]);
+assert.equal(normalizeVisit({ rx: ["2. Tab. Rex 0+0+1"] }).rx[0].text, "Tab. Rex 0+0+1");
+assert.equal(r.history[0].kind, "ihc");
+assert.deepEqual(r.flags, [{ severity: "medium", message: "check" }]);
+assert.equal(normalizeVisit({ visit_date: "2026-12-15" }).visit_date, "2026-12-15");
 
-const ctx = recordContext({ name: "X", docs: [{ id: "d", status: "done", title: "T", image: "big" }], facts: [{ id: "F1", label: "ER", doc_id: "d" }] });
-assert.equal(ctx.documents[0].image, undefined);
-assert.equal(ctx.facts[0].id, "F1");
+assert.equal(sexFromName("Mr. Karim"), "male");
+assert.equal(sexFromName("Mrs Rahima"), "female");
+assert.equal(sexFromName("Rahima"), null);
+assert.equal(bsa("60"), "1.65"); // (4*60+7)/(60+90)
+assert.equal(bsa(""), "");
+assert.equal(ageLabel("40", "female"), "40 Yrs [F]");
 
-// Ranges, italics, rules, numbering kept.
-const md = renderMarkdown("x [F17–F19, F21] *BRCA1/2*\n---\n2. b");
-assert.ok(md.includes('<a class="ref" href="#fact-F17">F17–F19</a><a class="ref" href="#fact-F21">F21</a>'), md);
-assert.ok(md.includes("<em>BRCA1/2</em>") && md.includes("<hr>") && md.includes('<li value="2">'), md);
-assert.ok(!renderMarkdown("- a * b").includes("<em>"));
+assert.equal(guessKind("Tru-Cut Biopsy Rt. Breast Lump"), "hp");
+assert.equal(guessKind("ER: 80%, PR: 76%, Ki 67: 50%"), "ihc");
+assert.equal(guessKind("MRM"), "operation");
+assert.equal(guessKind("USG of W/A"), "investigation");
+assert.equal(guessKind("Ca Rt. Breast"), "diagnosis");
+assert.deepEqual(sortHistory([{ text: "MRM" }, { text: "Ca Rt. Breast" }, { text: "ER: 80%" }]).map((l) => l.text), ["Ca Rt. Breast", "ER: 80%", "MRM"]);
 
-console.log("ok");
+assert.equal(waLink("01711-223344", "hi"), "https://wa.me/8801711223344?text=hi");
+
+// Matching a returning patient.
+const saved = [
+  { id: "a", name: "Mrs. Rahima Begum", reg_no: "CSCR-1023", phone: "01711223344" },
+  { id: "b", name: "Karim Uddin", reg_no: null, phone: "+8801811000000" },
+];
+assert.deepEqual(matchPatient({ reg_no: "cscr 1023" }, saved), { patient: saved[0], by: "Reg. no.", auto: true });
+assert.equal(matchPatient({ name: "Rahima Begum", phone: "01711-223344" }, saved).auto, true);
+assert.equal(matchPatient({ name: "Fatema Begum", phone: "01711223344" }, saved).auto, false); // shared family phone: ask
+assert.deepEqual(matchPatient({ name: "Mr. Karim Uddin" }, saved), { patient: saved[1], by: "name", auto: false });
+assert.equal(matchPatient({ name: "Someone Else" }, saved), null);
+
+// Access login token: signed by a test key.
+const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+const jwks = { keys: [{ ...(await crypto.subtle.exportKey("jwk", publicKey)), kid: "k1" }] };
+const b64u = (o) => Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
+async function token(claims, kid = "k1") {
+  const body = `${b64u({ alg: "RS256", kid })}.${b64u(claims)}`;
+  return `${body}.${Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(body))).toString("base64url")}`;
+}
+const opts = { aud: "AUD", iss: "https://t.cloudflareaccess.com", now: 1000 };
+const good = { aud: ["AUD"], iss: opts.iss, exp: 2000, email: "dr@clinic.bd" };
+assert.equal((await verifyAccessJwt(await token(good), jwks, opts)).email, "dr@clinic.bd");
+await assert.rejects(verifyAccessJwt(await token({ ...good, aud: ["OTHER"] }), jwks, opts), /audience/);
+await assert.rejects(verifyAccessJwt(await token({ ...good, exp: 999 }), jwks, opts), /expired/);
+await assert.rejects(verifyAccessJwt(await token(good, "k2"), jwks, opts), /unknown signing key/);
+await assert.rejects(verifyAccessJwt((await token(good)).replace(/.$/, "A"), jwks, opts), /signature/);
+await assert.rejects(verifyAccessJwt(null, jwks, opts), /missing/);
+
+console.log("all checks passed");

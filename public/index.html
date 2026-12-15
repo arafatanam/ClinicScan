@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClinicScan</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><path d='M9 16h14M16 9v14' stroke='white' stroke-width='4' stroke-linecap='round'/></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top no-print">
+    <a href="#/" class="brand">ClinicScan</a>
+    <nav><a href="#/">Patients</a><a href="#/settings">Settings</a></nav>
+  </header>
+  <main id="view" class="no-print"><p class="muted pad">Loading…</p></main>
+  <div id="pad" aria-hidden="true"></div>
+  <input type="file" id="photo-input" accept="image/*" hidden />
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

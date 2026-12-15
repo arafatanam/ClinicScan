@@ -1,44 +1,66 @@
-# OncoRecords
+# ClinicScan
 
-A chat-style assistant for oncologists. Photograph a prescription or report, and the AI reads it, shows the details (patient, diagnosis, biomarkers, treatment, medications, flags), and saves everything to the patient's record. Then you can ask questions about the case in plain language: "case summary", "any possible errors?", "current medications".
+Photograph a prescription and the AI fills in the patient's record. The doctor checks it, corrects anything wrong, and saves it. A new patient gets a new record. A returning patient is recognised and the visit is added to their record. The doctor can also write a prescription from scratch, print it on the clinic pad, save it as a PDF, or send it by WhatsApp.
 
-**Live:** https://arafatanam.github.io/OncoRecords/
+**Live:** https://clinicscan.arafatanam.workers.dev
+
+> **Testing phase: there is no login.** Anyone with the link can see, change and delete every record, and use the AI on your Gemini key. Use made-up test patients only. Turn the login on (below) before real patients go in.
 
 ## How it works
 
-- **Each patient is a conversation** in the left sidebar. Attach a photo (📎, drag-and-drop or paste) to read a document. Type to chat.
-- **Every fact keeps its source**: the exact quote, a confidence score, and alternative readings for unclear handwriting. Answers cite facts like `F3`.
-- **Patient record** (top right) shows and edits the profile, the documents and all facts. Remove any wrong fact with ×.
+- **Scan prescription**: take or choose a photo. The AI reads it in about 10 seconds and opens it as a form next to the photo. Lines it couldn't read clearly are highlighted in yellow, with other possible readings to tap. Nothing is saved until you press **Save**.
+- **Returning patients**: a matching patient ID saves the visit to that patient automatically. So does a matching phone number **and** name. A phone number or name alone asks first ("Is this …?"), because families often share a phone. The form always shows "Saving to …" with a **change** link.
+- **Write prescription**: the same form, blank. From a patient's page, **New prescription** starts from their last visit.
+- **One-tap lines**: buttons for the doctor's common medicines and history lines (edit them in Settings). **Sort** orders the history: diagnosis, H/P, IHC, investigations, operations.
+- **Print / PDF**: prints an A4 pad with the header from Settings. To get a PDF, choose "Save as PDF" in the print window; the file is named after the patient. **Pre-printed pads**: in Settings, choose to print only the text.
+- **BSA** is worked out from the weight with the Costeff formula, (4W + 7) / (W + 90).
+- The AI only copies what the doctor wrote. It does not diagnose.
 
-## AI: Google Gemini, through a Cloudflare Worker
+## Pieces
 
-The site never holds the API key. It calls a small Cloudflare Worker (`worker/`, live at https://oncorecords.arafatanam.workers.dev), which keeps the key as a secret and forwards requests to Gemini. It works from any device with no setup.
+| Piece | Where | What it holds |
+|---|---|---|
+| Site + API | Cloudflare Worker `clinicscan` (`worker/`, site files in `public/`) | code only |
+| Records | Neon Postgres (Singapore) | patients, prescriptions, settings |
+| Photos | Cloudflare R2 bucket `clinicscan-photos` | one photo per scanned prescription |
+| Login | Cloudflare Access (Zero Trust) | the list of allowed staff emails |
+| AI | Google Gemini, called by the Worker | nothing stored |
 
-- The Worker only answers requests from the site's address (`ALLOWED_ORIGINS` in `worker/wrangler.jsonc`) and only for Gemini **Flash** models.
-- Anyone who opens the site can use the AI on this key. That address check stops other websites, but someone determined could get around it. **Set a usage or spending limit for the key in Google AI Studio.**
-- Change the key: `cd worker && npx wrangler secret put GEMINI_API_KEY` (or Cloudflare dashboard → Workers → oncorecords → Settings → Variables and Secrets).
-- Redeploy after editing the Worker: `cd worker && npx wrangler deploy`.
+The Worker creates the database tables itself on first use.
 
-The model is chosen in **Settings & data** (default `gemini-3.8-flash`; `gemini-3.5-flash-lite` is much faster when Gemini is busy, but less careful).
+## One-time setup
 
-> The Gemini **free tier lets Google use your data** to improve its products. Use de-identified samples on a free key. Turn on billing before using real patient data.
+Done already: Neon project, `DATABASE_URL` and `GEMINI_API_KEY` secrets, R2 bucket.
 
-## Storage (temporary)
+**Login (Cloudflare Access)**: off for now (`"AUTH": "off"` in `worker/wrangler.jsonc`). To turn it on:
+1. Cloudflare dashboard → **Zero Trust**. The first time, choose a team name (e.g. `arafatanam`) and the **Free** plan.
+2. Workers & Pages → **clinicscan** → Settings → Domains & Routes → `workers.dev` → **Enable Cloudflare Access**.
+3. Zero Trust → Access → Applications → the new clinicscan application → Policies: allow the **emails** of the doctor and staff.
+4. In that application, copy the **Application Audience (AUD) Tag**. Put it and your team domain in `worker/wrangler.jsonc`:
+   ```jsonc
+   "ACCESS_TEAM_DOMAIN": "arafatanam.cloudflareaccess.com",
+   "ACCESS_AUD": "<the AUD tag>"
+   ```
+   Delete the `"AUTH": "off"` line, then deploy (below).
+5. Preview URLs are turned off in `wrangler.jsonc`, so the main address is the only way in.
 
-Patient records live in the browser's IndexedDB on each device and do not sync between devices. Nothing is uploaded except the document and the record sent to Gemini (through the Worker).
+**Gemini billing**: real patient data now goes to Gemini, and the free tier lets Google use it. Turn on billing in Google AI Studio and set a spending limit.
 
-- Clearing browser data deletes the records. Use **Settings → Export backup** regularly. **Import backup** restores them, or moves them to another device.
-- To move to a real database later, replace the four `db*` functions at the top of `app.js` with API calls.
+## Everyday tasks
+
+- **Add or remove a staff member**: Zero Trust → Access → Applications → clinicscan → Policies.
+- **Deploy after a change**: `cd worker && npm install && npx wrangler deploy`.
+- **Backup**: Settings → Download backup (records only; photos stay in R2). Neon also keeps its own history and can restore to any point in the last day on the free plan.
+- **Change the AI model**: Settings → Gemini model. `gemini-3.5-flash-lite` is the default (fast). `gemini-3.8-flash` may read messy handwriting better but is slow; after 45 seconds the app switches to the fast model.
 
 ## Develop
 
-No build step. Serve the folder with any static server:
-
 ```bash
-python -m http.server 8765   # this port is on the Worker's allowed list
-node test.mjs      # self-check of the parsing and rendering helpers
+node test.mjs                 # self-checks: matching, parsing, BSA, login token
+cd worker && npm install
+npx wrangler dev --remote --var AUTH:off   # http://localhost:8787, real database and bucket, no login
 ```
 
-`lib.js` holds the prompts and the pure helpers. `app.js` holds the UI, storage and Gemini calls.
+While `"AUTH": "off"` is in `wrangler.jsonc` the live site has no login either; remove it when testing ends.
 
-The previous Next.js + Supabase version is in git history (commit `41eaedb`).
+`public/lib.js` holds the AI instructions and the pure helpers, shared by the page and the Worker. `public/app.js` is the interface. `worker/index.js` is the API.

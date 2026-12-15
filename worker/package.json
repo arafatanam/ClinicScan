@@ -1,0 +1,8 @@
+{
+  "name": "clinicscan-worker",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev --remote --var AUTH:off" },
+  "dependencies": { "@neondatabase/serverless": "^1.0.0" },
+  "devDependencies": { "wrangler": "^4.173.1" }
+}

@@ -1,27 +1,243 @@
-// Holds the Gemini key (secret GEMINI_API_KEY) so the public site never sees it.
-// shortcut: open to anyone on an allowed origin (owner's choice); Origin can be faked outside a browser,
-// so cap usage in Google AI Studio. Add an access code or login here if abuse shows up.
-const ROUTE = /^\/v1beta\/models\/(gemini-[\w.-]*flash[\w.-]*):(generateContent|streamGenerateContent)$/; // cheap Flash models only
+// ClinicScan API. The site's static files are served by Cloudflare (assets in ../public); only /api/* reaches this code.
+// Login is Cloudflare Access in front of the whole address; this code re-checks its token on every request.
+import { neon } from "@neondatabase/serverless";
+import { EXTRACTION_SYSTEM, DEFAULT_SETTINGS, textOf, parseJSON, normalizeReading, normalizePatient, normalizeVisit, matchPatient, normReg, phone10, normName } from "../public/lib.js";
+import { verifyAccessJwt } from "./auth.js";
+
+const MAX_PHOTO = 14e6; // characters of base64, about 10 MB
+const SCHEMA = [
+  `create table if not exists patients (id uuid primary key, name text, age text, sex text, reg_no text, phone text, blood_group text, address text,
+     created_at timestamptz not null default now(), updated_at timestamptz not null default now())`,
+  `create table if not exists visits (id uuid primary key, patient_id uuid not null references patients on delete cascade, seq bigserial,
+     visit_date text, weight text, bsa text, concomitant_disease text, diagnosis text,
+     rx jsonb not null default '[]', history jsonb not null default '[]', flags jsonb not null default '[]', legibility_issues jsonb not null default '[]',
+     photo_key text, saved_by text, created_at timestamptz not null default now(), updated_at timestamptz not null default now())`,
+  `create index if not exists visits_patient on visits (patient_id, visit_date desc)`,
+  `create index if not exists patients_updated on patients (updated_at desc)`,
+  `create table if not exists settings (id int primary key, data jsonb not null)`,
+];
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const json = (data, status = 200) => Response.json(data, { status });
+let schemaReady; // created once per Worker instance
+let jwks;
 
 export default {
   async fetch(req, env) {
-    const origin = req.headers.get("Origin") ?? "";
-    const allowed = env.ALLOWED_ORIGINS.split(",").includes(origin);
-    const cors = allowed ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "content-type", "Access-Control-Max-Age": "86400", Vary: "Origin" } : {};
-
-    if (req.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers: cors });
-    const url = new URL(req.url);
-    // Someone opened this link in a browser: point them to the app instead of an error.
-    if (req.method === "GET") return new Response(`<!DOCTYPE html><meta charset="utf-8"><title>OncoRecords AI service</title><body style="font-family:system-ui;max-width:520px;margin:15vh auto;padding:0 20px;line-height:1.6"><h1>OncoRecords AI service</h1><p>This is the background service the app uses to talk to Gemini. It is running ${env.GEMINI_API_KEY ? "and has its API key" : "<b>but has no API key yet</b>"}.</p><p><a href="https://arafatanam.github.io/OncoRecords/">Open OncoRecords →</a></p>`, { headers: { "content-type": "text/html; charset=utf-8" } });
-    if (!allowed) return Response.json({ error: { message: "Origin not allowed" } }, { status: 403 });
-    if (req.method !== "POST" || !ROUTE.test(url.pathname)) return Response.json({ error: { message: "Not found" } }, { status: 404, headers: cors });
-
-    const r = await fetch(`https://generativelanguage.googleapis.com${url.pathname}${url.search}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-      body: req.body,
-    });
-    // Stream Google's answer straight through (keeps chat streaming), adding CORS.
-    return new Response(r.body, { status: r.status, headers: { ...cors, "content-type": r.headers.get("content-type") ?? "application/json" } });
+    try {
+      const user = await authenticate(req, env);
+      const sql = neon(env.DATABASE_URL);
+      schemaReady ??= sql.transaction(SCHEMA.map((q) => sql.query(q))).catch((e) => { schemaReady = null; throw e; });
+      await schemaReady;
+      return await route(req, env, sql, user);
+    } catch (e) {
+      if (!e.status) console.error(e);
+      return json({ error: e.message }, e.status ?? 500);
+    }
   },
 };
+
+async function authenticate(req, env) {
+  if (env.AUTH === "off") return "open-access"; // testing phase or `wrangler dev --var AUTH:off`: no login
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) throw new HttpError(503, "Login is not set up yet: add ACCESS_TEAM_DOMAIN and ACCESS_AUD (see README).");
+  const iss = `https://${env.ACCESS_TEAM_DOMAIN}`;
+  const token = req.headers.get("Cf-Access-Jwt-Assertion");
+  const load = async () => (jwks = await (await fetch(`${iss}/cdn-cgi/access/certs`)).json());
+  try {
+    return (await verifyAccessJwt(token, jwks ?? (await load()), { aud: env.ACCESS_AUD, iss })).email;
+  } catch (e) {
+    if (e.message !== "unknown signing key") throw new HttpError(401, `Not logged in (${e.message}). Reload the page.`);
+    return (await verifyAccessJwt(token, await load(), { aud: env.ACCESS_AUD, iss })).email; // keys rotated
+  }
+}
+
+async function route(req, env, sql, user) {
+  const [, , res, id] = new URL(req.url).pathname.split("/"); // /api/<res>/<id>
+  const m = req.method;
+  const q = new URL(req.url).searchParams;
+
+  if (res === "me" && m === "GET") return json({ email: user });
+
+  if (res === "settings") {
+    if (m === "GET") return json(await getSettings(sql));
+    if (m === "PUT") {
+      const s = { ...DEFAULT_SETTINGS, ...pick(await req.json(), Object.keys(DEFAULT_SETTINGS)) };
+      await sql`insert into settings (id, data) values (1, ${JSON.stringify(s)}::jsonb) on conflict (id) do update set data = excluded.data`;
+      return json(s);
+    }
+  }
+
+  if (res === "patients" && !id && m === "GET") {
+    const term = (q.get("q") ?? "").trim();
+    const like = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
+    const digits = /^[\d\s+-]{4,}$/.test(term) ? `%${term.replace(/\D/g, "")}%` : ""; // 01799000 finds 01799-000111
+    return json(await sql`
+      select p.*, v.id as visit_id, v.seq, v.visit_date, v.diagnosis, v.weight, v.bsa
+      from patients p
+      left join lateral (select * from visits where patient_id = p.id order by visit_date desc nulls last, created_at desc limit 1) v on true
+      where ${term} = '' or p.name ilike ${like} or p.reg_no ilike ${like} or p.phone ilike ${like}
+         or (${digits} <> '' and regexp_replace(coalesce(p.phone, ''), '\\D', '', 'g') like ${digits})
+      order by p.updated_at desc limit 200`);
+  }
+  if (res === "patients" && id) {
+    if (m === "GET") {
+      const [patient] = await sql`select * from patients where id = ${uuid(id)}`;
+      if (!patient) throw new HttpError(404, "Patient not found");
+      const visits = await sql`select * from visits where patient_id = ${patient.id} order by visit_date desc nulls last, created_at desc`;
+      return json({ patient, visits });
+    }
+    if (m === "PATCH") {
+      const p = normalizePatient(await req.json());
+      const [row] = await sql`update patients set name = ${p.name}, age = ${p.age}, sex = ${p.sex}, reg_no = ${p.reg_no}, phone = ${p.phone},
+        blood_group = ${p.blood_group}, address = ${p.address}, updated_at = now() where id = ${uuid(id)} returning *`;
+      if (!row) throw new HttpError(404, "Patient not found");
+      return json(row);
+    }
+    if (m === "DELETE") {
+      const keys = (await sql`select photo_key from visits where patient_id = ${uuid(id)} and photo_key is not null`).map((r) => r.photo_key);
+      await sql`delete from patients where id = ${uuid(id)}`;
+      if (keys.length) await env.PHOTOS.delete(keys);
+      return json({ ok: true });
+    }
+  }
+
+  if (res === "read" && m === "POST") {
+    const { photo } = await req.json();
+    const { mime, data } = parsePhoto(photo);
+    const settings = await getSettings(sql);
+    const reading = normalizeReading(parseJSON(textOf(await gemini(env, settings.model, {
+      systemInstruction: { parts: [{ text: EXTRACTION_SYSTEM }] },
+      contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data } }, { text: "Read this prescription." }] }],
+      // Transcription needs little reasoning; high thinking made a page take over 100 s and time out.
+      generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } },
+    }))));
+    const p = reading.patient;
+    const firstName = normName(p.name).split(" ").find((w) => w.length >= 3) ?? "";
+    // Narrow to likely candidates in SQL; matchPatient decides.
+    const candidates = await sql`
+      select * from patients
+      where (${normReg(p.reg_no)} <> '' and regexp_replace(lower(coalesce(reg_no, '')), '[\\s/.#-]', '', 'g') = ${normReg(p.reg_no)})
+         or (${phone10(p.phone)} <> '' and right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = ${phone10(p.phone)})
+         or (${firstName} <> '' and lower(name) like ${`%${firstName}%`})
+      order by updated_at desc limit 100`;
+    return json({ reading, match: matchPatient(p, candidates) });
+  }
+
+  if (res === "visits") {
+    if (m === "GET" && id) {
+      const [visit] = await sql`select * from visits where id = ${uuid(id)}`;
+      if (!visit) throw new HttpError(404, "Prescription not found");
+      const [patient] = await sql`select * from patients where id = ${visit.patient_id}`;
+      return json({ visit, patient });
+    }
+    if ((m === "POST" && !id) || (m === "PUT" && id)) return json(await saveVisit(sql, env, user, id ? uuid(id) : crypto.randomUUID(), await req.json()));
+    if (m === "DELETE" && id) {
+      const [row] = await sql`delete from visits where id = ${uuid(id)} returning photo_key`;
+      if (row?.photo_key) await env.PHOTOS.delete(row.photo_key);
+      return json({ ok: true });
+    }
+  }
+
+  if (res === "photos" && id && m === "GET") {
+    const obj = await env.PHOTOS.get(uuid(id));
+    if (!obj) throw new HttpError(404, "Photo not found");
+    return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType ?? "image/jpeg", "cache-control": "private, max-age=86400" } });
+  }
+
+  if (res === "backup" && m === "GET") {
+    const [patients, visits] = await Promise.all([sql`select * from patients`, sql`select * from visits`]);
+    return json({ app: "clinicscan", version: 1, exported_at: new Date().toISOString(), settings: await getSettings(sql), patients, visits });
+  }
+  if (res === "restore" && m === "POST") {
+    const b = await req.json();
+    if (b?.app !== "clinicscan" || !Array.isArray(b.patients) || !Array.isArray(b.visits)) throw new HttpError(400, "Not a ClinicScan backup file.");
+    // Same id = replaced by the backup copy; other records are kept.
+    await sql.transaction([
+      ...b.patients.map((p) => upsertPatient(sql, uuid(p.id), normalizePatient(p))),
+      ...b.visits.map((v) => visitUpsert(sql, uuid(v.id), uuid(v.patient_id), normalizeVisit(v), v.photo_key ? uuid(v.photo_key) : null, v.saved_by ?? user)),
+    ]);
+    return json({ patients: b.patients.length, visits: b.visits.length });
+  }
+
+  throw new HttpError(404, "Not found");
+}
+
+async function saveVisit(sql, env, user, visitId, body) {
+  const patientId = body.patient_id ? uuid(body.patient_id) : crypto.randomUUID();
+  const patient = normalizePatient(body.patient);
+  const visit = normalizeVisit(body.visit);
+  let photoKey = null;
+  if (body.photo) {
+    const { mime, data } = parsePhoto(body.photo);
+    await env.PHOTOS.put(visitId, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { httpMetadata: { contentType: mime } });
+    photoKey = visitId;
+  }
+  const [, [row]] = await sql.transaction([upsertPatient(sql, patientId, patient), visitUpsert(sql, visitId, patientId, visit, photoKey, user)]);
+  return { patient_id: patientId, visit_id: row.id, seq: row.seq };
+}
+
+const upsertPatient = (sql, id, p) => sql`
+  insert into patients (id, name, age, sex, reg_no, phone, blood_group, address) values (${id}, ${p.name}, ${p.age}, ${p.sex}, ${p.reg_no}, ${p.phone}, ${p.blood_group}, ${p.address})
+  on conflict (id) do update set name = excluded.name, age = excluded.age, sex = excluded.sex, reg_no = excluded.reg_no, phone = excluded.phone,
+    blood_group = excluded.blood_group, address = excluded.address, updated_at = now()`;
+
+// photo_key is kept when an edit sends none.
+const visitUpsert = (sql, id, patientId, v, photoKey, user) => sql`
+  insert into visits (id, patient_id, visit_date, weight, bsa, concomitant_disease, diagnosis, rx, history, flags, legibility_issues, photo_key, saved_by)
+  values (${id}, ${patientId}, ${v.visit_date}, ${v.weight}, ${v.bsa}, ${v.concomitant_disease}, ${v.diagnosis}, ${JSON.stringify(v.rx)}::jsonb, ${JSON.stringify(v.history)}::jsonb,
+    ${JSON.stringify(v.flags)}::jsonb, ${JSON.stringify(v.legibility_issues)}::jsonb, ${photoKey}, ${user})
+  on conflict (id) do update set patient_id = excluded.patient_id, visit_date = excluded.visit_date, weight = excluded.weight, bsa = excluded.bsa,
+    concomitant_disease = excluded.concomitant_disease, diagnosis = excluded.diagnosis, rx = excluded.rx, history = excluded.history,
+    flags = excluded.flags, legibility_issues = excluded.legibility_issues, photo_key = coalesce(excluded.photo_key, visits.photo_key),
+    saved_by = excluded.saved_by, updated_at = now()
+  returning id, seq`;
+
+async function getSettings(sql) {
+  const [row] = await sql`select data from settings where id = 1`;
+  return { ...DEFAULT_SETTINGS, ...row?.data };
+}
+
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+
+async function gemini(env, model, body) {
+  if (!/^gemini-[\w.-]*flash[\w.-]*$/.test(model)) model = DEFAULT_SETTINGS.model; // cheap Flash models only
+  const deadline = Date.now() + 45000;
+  for (let attempt = 0; ; attempt++) {
+    let r;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
+      });
+    } catch (e) {
+      if (e.name !== "TimeoutError") throw e;
+      r = { status: 504, ok: false, statusText: "took too long" };
+    }
+    if (r.ok) return r.json();
+    const busy = [429, 503, 504, 524].includes(r.status);
+    // Busy is usually brief: retry after 2 s, 4 s while there is time; then try the fast model once.
+    if (busy && Date.now() < deadline - 5000 && attempt < 2) { await new Promise((res) => setTimeout(res, 2000 * 2 ** attempt)); continue; }
+    if (busy && model !== FALLBACK_MODEL) return gemini(env, FALLBACK_MODEL, body);
+    let msg = r.statusText;
+    try { msg = (await r.json()).error.message; } catch {}
+    throw new HttpError(502, `The AI could not read it (${r.status}: ${msg}). Please try again.`);
+  }
+}
+
+function parsePhoto(photo) {
+  const m = /^data:(image\/(?:jpeg|png|webp|heic|heif));base64,([A-Za-z0-9+/=]+)$/.exec(String(photo ?? ""));
+  if (!m) throw new HttpError(400, "Send a JPEG, PNG, WebP or HEIC photo.");
+  if (m[2].length > MAX_PHOTO) throw new HttpError(413, "Photo is over 10 MB.");
+  return { mime: m[1], data: m[2] };
+}
+
+function uuid(s) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s))) throw new HttpError(400, "Bad id");
+  return String(s);
+}
+
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
