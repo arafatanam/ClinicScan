@@ -9,7 +9,10 @@ Photograph a prescription and the AI fills in the patient's record. The doctor c
 ## How it works
 
 - **Scan prescription**: take or choose a photo. The AI reads it in about 10 seconds and opens it as a form next to the photo. Lines it couldn't read clearly are highlighted in yellow, with other possible readings to tap. Nothing is saved until you press **Save**.
-- **Returning patients**: a matching patient ID saves the visit to that patient automatically. So does a matching phone number **and** name. A phone number or name alone asks first ("Is this …?"), because families often share a phone. The form always shows "Saving to …" with a **change** link.
+- **Returning patients**: if a scan looks like any saved patient (same patient ID, mobile or name), the app lists them with their last visit and asks "Is it the same person?". Pick one, or "No, new patient". Nothing is merged without asking. Every patient gets a clinic number (P-0001, P-0002, …) that can be searched.
+- **Filed under the wrong patient?** Open the prescription, click "Move to another patient", pick the right one and Save. If the old record has no prescriptions left, it is removed.
+- **Summary**: each prescription has a short summary, filled in from the scan and editable. "Write with AI" makes one for typed or older prescriptions. Summaries show on the patient's page.
+- **Prescription date** is the date written on the prescription (the visit date). The patient list shows each patient's last visit.
 - **Write prescription**: the same form, blank. From a patient's page, **New prescription** starts from their last visit.
 - **One-tap lines**: buttons for the doctor's common medicines and history lines (edit them in Settings). **Sort** orders the history: diagnosis, H/P, IHC, investigations, operations.
 - **Print / PDF**: prints an A4 pad with the header from Settings. To get a PDF, choose "Save as PDF" in the print window; the file is named after the patient. **Pre-printed pads**: in Settings, choose to print only the text.

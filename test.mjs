@@ -1,6 +1,6 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { parseJSON, normalizeReading, normalizeVisit, matchPatient, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
+import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
 import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
@@ -37,11 +37,13 @@ const saved = [
   { id: "a", name: "Mrs. Rahima Begum", reg_no: "CSCR-1023", phone: "01711223344" },
   { id: "b", name: "Karim Uddin", reg_no: null, phone: "+8801811000000" },
 ];
-assert.deepEqual(matchPatient({ reg_no: "cscr 1023" }, saved), { patient: saved[0], by: "Reg. no.", auto: true });
-assert.equal(matchPatient({ name: "Rahima Begum", phone: "01711-223344" }, saved).auto, true);
-assert.equal(matchPatient({ name: "Fatema Begum", phone: "01711223344" }, saved).auto, false); // shared family phone: ask
-assert.deepEqual(matchPatient({ name: "Mr. Karim Uddin" }, saved), { patient: saved[1], by: "name", auto: false });
-assert.equal(matchPatient({ name: "Someone Else" }, saved), null);
+assert.deepEqual(matchPatients({ reg_no: "cscr 1023", name: "Rahima Begum" }, saved), [{ patient: saved[0], by: "patient ID and name", likely: true }]);
+assert.equal(matchPatients({ name: "Rahima Begum", phone: "01711-223344" }, saved)[0].likely, true);
+assert.deepEqual(matchPatients({ name: "Fatema Begum", phone: "01711223344" }, saved).map((m) => [m.by, m.likely]), [["mobile", false]]); // shared family phone
+assert.deepEqual(matchPatients({ name: "Mr. Karim Uddin" }, saved), [{ patient: saved[1], by: "name", likely: false }]);
+assert.deepEqual(matchPatients({ name: "Someone Else" }, saved), []);
+// Two saved patients with the same name: both offered.
+assert.equal(matchPatients({ name: "Karim Uddin" }, [...saved, { id: "c", name: "Karim Uddin", phone: "01900000000" }]).length, 2);
 
 // Access login token: signed by a test key.
 const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
@@ -57,7 +59,10 @@ assert.equal((await verifyAccessJwt(await token(good), jwks, opts)).email, "dr@c
 await assert.rejects(verifyAccessJwt(await token({ ...good, aud: ["OTHER"] }), jwks, opts), /audience/);
 await assert.rejects(verifyAccessJwt(await token({ ...good, exp: 999 }), jwks, opts), /expired/);
 await assert.rejects(verifyAccessJwt(await token(good, "k2"), jwks, opts), /unknown signing key/);
-await assert.rejects(verifyAccessJwt((await token(good)).replace(/.$/, "A"), jwks, opts), /signature/);
+{ // tamper with a middle signature character (the last one partly encodes padding, so changing it can leave the bytes the same)
+  const t = await token(good), i = t.lastIndexOf(".") + 20;
+  await assert.rejects(verifyAccessJwt(t.slice(0, i) + (t[i] === "A" ? "B" : "A") + t.slice(i + 1), jwks, opts), /signature/);
+}
 await assert.rejects(verifyAccessJwt(null, jwks, opts), /missing/);
 
 // Dates are always shown dd-mm-yyyy.

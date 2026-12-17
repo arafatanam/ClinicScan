@@ -92,7 +92,7 @@ details[open].section > summary { margin-bottom: 1rem; }
 .tr:hover { background: var(--bg); }
 .th { border-top: 0; font-size: .8rem; font-weight: 500; color: var(--mut); }
 .tr .name { font-weight: 600; }
-.tr .dx { color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr .dx { color: var(--mut); overflow-wrap: anywhere; } /* show the whole diagnosis, wrapped */
 @media (max-width: 760px) {
   .th { display: none; }
   .tr { grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .75rem; }
@@ -108,7 +108,8 @@ details[open].section > summary { margin-bottom: 1rem; }
 .visit:hover { border-color: var(--mut); }
 .visit img, .visit .noimg { grid-row: 1 / 4; width: 56px; height: 70px; object-fit: cover; border-radius: 6px; background: var(--bg); display: grid; place-items: center; color: var(--mut); }
 .visit .vdate { font-weight: 600; }
-.visit .dx { font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visit .dx { font-size: .9rem; overflow-wrap: anywhere; }
+.visit .vsum { grid-column: 1 / -1; margin-top: .55rem; padding-top: .55rem; border-top: 1px solid var(--line); font-size: .85rem; color: var(--mut); white-space: pre-line; line-height: 1.45; }
 .visit .muted { font-size: .8rem; }
 
 /* Editor */
@@ -125,7 +126,10 @@ details[open].section > summary { margin-bottom: 1rem; }
 .match > span { flex: 1; }
 .form .section:first-of-type { margin-top: 0; }
 .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .25rem; margin-bottom: .4rem; }
-.line textarea { resize: none; field-sizing: content; min-height: 2.4rem; line-height: 1.4; }
+.line textarea, textarea.grow { resize: none; field-sizing: content; min-height: 2.4rem; line-height: 1.4; overflow: hidden; }
+.choose .cand { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem 0; border-top: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
+.choose .cand .btn { flex: none; }
+.choose > div { flex: 1; }
 .line-btns { display: flex; padding-top: 2px; }
 .line.unsure textarea { border-color: color-mix(in srgb, var(--warn) 55%, transparent); background: var(--warnbg); }
 .alts { grid-column: 1 / -1; font-size: .85rem; color: var(--warn); display: flex; flex-wrap: wrap; gap: .25rem .75rem; }

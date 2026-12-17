@@ -1,7 +1,7 @@
 // ClinicScan API. The site's static files are served by Cloudflare (assets in ../public); only /api/* reaches this code.
 // Login is Cloudflare Access in front of the whole address; this code re-checks its token on every request.
 import { neon } from "@neondatabase/serverless";
-import { EXTRACTION_SYSTEM, CHAT_SYSTEM, DEFAULT_SETTINGS, textOf, takeSSE, chatRecord, parseJSON, normalizeReading, normalizePatient, normalizeVisit, matchPatient, normReg, phone10, normName } from "../public/lib.js";
+import { EXTRACTION_SYSTEM, CHAT_SYSTEM, SUMMARY_SYSTEM, DEFAULT_SETTINGS, textOf, takeSSE, chatRecord, parseJSON, normalizeReading, normalizePatient, normalizeVisit, matchPatients, normReg, phone10, normName } from "../public/lib.js";
 import { verifyAccessJwt } from "./auth.js";
 
 const MAX_PHOTO = 14e6; // characters of base64, about 10 MB
@@ -19,6 +19,8 @@ const SCHEMA = [
   `create table if not exists messages (id bigserial primary key, patient_id uuid not null references patients on delete cascade,
      visit_id uuid references visits on delete cascade, role text not null, text text not null, created_at timestamptz not null default now())`,
   `create index if not exists messages_scope on messages (patient_id, visit_id, id)`,
+  `alter table visits add column if not exists summary text`,
+  `alter table patients add column if not exists pno bigserial`, // the clinic's own patient number, P-0001
 ];
 
 class HttpError extends Error {
@@ -77,11 +79,12 @@ async function route(req, env, sql, user, ctx) {
     const term = (q.get("q") ?? "").trim();
     const like = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
     const digits = /^[\d\s+-]{4,}$/.test(term) ? `%${term.replace(/\D/g, "")}%` : ""; // 01799000 finds 01799-000111
+    const pno = /^p-?0*(\d{1,9})$/i.exec(term)?.[1] ?? "-"; // P-0012 or p12
     return json(await sql`
       select p.*, v.id as visit_id, v.seq, v.visit_date, v.diagnosis, v.weight, v.bsa
       from patients p
       left join lateral (select * from visits where patient_id = p.id order by visit_date desc nulls last, created_at desc limit 1) v on true
-      where ${term} = '' or p.name ilike ${like} or p.reg_no ilike ${like} or p.phone ilike ${like}
+      where ${term} = '' or p.pno::text = ${pno} or p.name ilike ${like} or p.reg_no ilike ${like} or p.phone ilike ${like}
          or (${digits} <> '' and regexp_replace(coalesce(p.phone, ''), '\\D', '', 'g') like ${digits})
       order by p.updated_at desc limit 200`);
   }
@@ -121,12 +124,25 @@ async function route(req, env, sql, user, ctx) {
     const firstName = normName(p.name).split(" ").find((w) => w.length >= 3) ?? "";
     // Narrow to likely candidates in SQL; matchPatient decides.
     const candidates = await sql`
-      select * from patients
+      select p.*, v.visit_date as last_visit, v.diagnosis as last_diagnosis from patients p
+      left join lateral (select visit_date, diagnosis from visits where patient_id = p.id order by visit_date desc nulls last, created_at desc limit 1) v on true
       where (${normReg(p.reg_no)} <> '' and regexp_replace(lower(coalesce(reg_no, '')), '[\\s/.#-]', '', 'g') = ${normReg(p.reg_no)})
          or (${phone10(p.phone)} <> '' and right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = ${phone10(p.phone)})
          or (${firstName} <> '' and lower(name) like ${`%${firstName}%`})
       order by updated_at desc limit 100`;
-    return json({ reading, match: matchPatient(p, candidates) });
+    return json({ reading, matches: matchPatients(p, candidates) });
+  }
+
+  if (res === "summary" && m === "POST") {
+    const b = await req.json();
+    const record = chatRecord(normalizePatient(b.patient), [{ ...normalizeVisit(b.visit), summary: null, seq: "" }], "");
+    const settings = await getSettings(sql);
+    const summary = textOf(await (await gemini(env, settings.chat_model, {
+      systemInstruction: { parts: [{ text: SUMMARY_SYSTEM }] },
+      contents: [{ role: "user", parts: [{ text: `RECORD:\n${JSON.stringify(record)}` }] }],
+      generationConfig: { thinkingConfig: { thinkingLevel: "low" } },
+    })).json()).trim();
+    return json({ summary });
   }
 
   if (res === "visits") {
@@ -185,10 +201,18 @@ async function saveVisit(sql, env, user, visitId, body) {
     await env.PHOTOS.put(visitId, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { httpMetadata: { contentType: mime } });
     photoKey = visitId;
   }
-  const [, [row]] = await sql.transaction([upsertPatient(sql, patientId, patient), visitUpsert(sql, visitId, patientId, visit, photoKey, user)]);
+  const [before] = await sql`select patient_id from visits where id = ${visitId}`;
+  const [, [row]] = await sql.transaction([
+    upsertPatient(sql, patientId, patient),
+    visitUpsert(sql, visitId, patientId, visit, photoKey, user),
+    sql`update messages set patient_id = ${patientId} where visit_id = ${visitId}`, // follows a prescription moved to another patient
+  ]);
+  // A prescription moved off a patient by mistake leaves an empty record behind: remove it.
+  if (before && before.patient_id !== patientId) await sql`delete from patients p where id = ${before.patient_id} and not exists (select 1 from visits where patient_id = p.id)`;
   return { patient_id: patientId, visit_id: row.id, seq: row.seq };
 }
 
+// shortcut: a restored backup gives patients new P- numbers; carry pno through if staff rely on the old ones.
 const upsertPatient = (sql, id, p) => sql`
   insert into patients (id, name, age, sex, reg_no, phone, blood_group, address) values (${id}, ${p.name}, ${p.age}, ${p.sex}, ${p.reg_no}, ${p.phone}, ${p.blood_group}, ${p.address})
   on conflict (id) do update set name = excluded.name, age = excluded.age, sex = excluded.sex, reg_no = excluded.reg_no, phone = excluded.phone,
@@ -196,11 +220,11 @@ const upsertPatient = (sql, id, p) => sql`
 
 // photo_key is kept when an edit sends none.
 const visitUpsert = (sql, id, patientId, v, photoKey, user) => sql`
-  insert into visits (id, patient_id, visit_date, weight, bsa, concomitant_disease, diagnosis, rx, history, flags, legibility_issues, photo_key, saved_by)
-  values (${id}, ${patientId}, ${v.visit_date}, ${v.weight}, ${v.bsa}, ${v.concomitant_disease}, ${v.diagnosis}, ${JSON.stringify(v.rx)}::jsonb, ${JSON.stringify(v.history)}::jsonb,
+  insert into visits (id, patient_id, visit_date, weight, bsa, concomitant_disease, diagnosis, summary, rx, history, flags, legibility_issues, photo_key, saved_by)
+  values (${id}, ${patientId}, ${v.visit_date}, ${v.weight}, ${v.bsa}, ${v.concomitant_disease}, ${v.diagnosis}, ${v.summary}, ${JSON.stringify(v.rx)}::jsonb, ${JSON.stringify(v.history)}::jsonb,
     ${JSON.stringify(v.flags)}::jsonb, ${JSON.stringify(v.legibility_issues)}::jsonb, ${photoKey}, ${user})
   on conflict (id) do update set patient_id = excluded.patient_id, visit_date = excluded.visit_date, weight = excluded.weight, bsa = excluded.bsa,
-    concomitant_disease = excluded.concomitant_disease, diagnosis = excluded.diagnosis, rx = excluded.rx, history = excluded.history,
+    concomitant_disease = excluded.concomitant_disease, diagnosis = excluded.diagnosis, summary = excluded.summary, rx = excluded.rx, history = excluded.history,
     flags = excluded.flags, legibility_issues = excluded.legibility_issues, photo_key = coalesce(excluded.photo_key, visits.photo_key),
     saved_by = excluded.saved_by, updated_at = now()
   returning id, seq`;

@@ -1,7 +1,7 @@
 // Pure helpers shared by the page and the Worker (no DOM, no network), tested by `node test.mjs`.
 
 export const PATIENT_FIELDS = ["name", "age", "sex", "reg_no", "phone", "blood_group", "address"];
-export const VISIT_FIELDS = ["visit_date", "weight", "bsa", "concomitant_disease", "diagnosis"];
+export const VISIT_FIELDS = ["visit_date", "weight", "bsa", "concomitant_disease", "diagnosis", "summary"];
 export const HISTORY_KINDS = ["diagnosis", "hp", "ihc", "investigation", "operation", "other"]; // also the print order
 
 export const DEFAULT_SETTINGS = {
@@ -40,6 +40,7 @@ Fields:
 - concomitant_disease: e.g. "DM, HTN", or null.
 - diagnosis: the diagnosis as written (e.g. "Ca Rt. Breast c̄ axillary mets"), or null. Do not repeat it in history.
 - history: every other line of clinical history, findings, investigations, biopsy/histopathology, IHC or receptor results, operations and treatment so far, in the order written. kind is one of ${JSON.stringify(HISTORY_KINDS)}: hp = biopsy, FNAC, histopathology; ihc = IHC, receptors, markers; investigation = imaging and lab tests.
+- summary: 2 to 4 plain lines for a busy doctor: who the patient is and the diagnosis (with stage and receptor status if written), key findings and treatment so far, current medicines in brief, and what is advised next. Only what is written; no Markdown.
 - rx: every prescribed medicine with form, dose, frequency and duration exactly as written (e.g. "Tab. Napa 500mg 1+0+1 x 7 days"), then advice and follow-up lines.
 
 Rules:
@@ -52,12 +53,16 @@ Rules:
 Reply with ONLY a JSON object:
 {
   "patient": {"name": string|null, "age": string|null, "sex": "female"|"male"|"other"|null, "reg_no": string|null, "phone": string|null, "address": string|null, "blood_group": string|null},
-  "visit_date": string|null, "weight": string|null, "concomitant_disease": string|null, "diagnosis": string|null,
+  "visit_date": string|null, "weight": string|null, "concomitant_disease": string|null, "diagnosis": string|null, "summary": string|null,
   "history": [{"text": string, "kind": string, "conf": number, "alt": [string]}],
   "rx": [{"text": string, "conf": number, "alt": [string]}],
   "legibility_issues": [string],
   "flags": [{"severity": "high"|"medium"|"low", "message": string}]
 }`;
+
+export const SUMMARY_SYSTEM = `Write a short summary of one prescription for a busy oncologist, from the RECORD given.
+2 to 4 plain lines: the patient (name, age, sex) and diagnosis with stage or receptor status if written; key findings and treatment so far; current medicines in brief; what is advised next (tests, follow-up).
+Use only what the record says. Do not add diagnoses, advice or prognosis. Keep the doctor's shorthand. Dates as dd-mm-yyyy. Plain text: no Markdown, no bullet symbols.`;
 
 export function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -143,16 +148,20 @@ export const normName = (s) => String(s ?? "").toLowerCase().replace(/^\s*(mrs|m
  * Which saved patient this reading belongs to. auto = safe to save there without asking.
  * Phone alone never auto-matches: family members often share one phone.
  */
-export function matchPatient(p, candidates) {
+/** Saved patients a new reading could be, most likely first. Nothing is merged automatically: the user picks one or "new patient". */
+export function matchPatients(p, candidates) {
   const reg = normReg(p?.reg_no), ph = phone10(p?.phone), nm = normName(p?.name);
   const loose = (a, b) => a && b && (a === b || (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))));
-  const find = (test) => candidates.find(test);
-  let c;
-  if (reg && (c = find((x) => normReg(x.reg_no) === reg))) return { patient: c, by: "Reg. no.", auto: true };
-  if (ph && nm && (c = find((x) => phone10(x.phone) === ph && loose(normName(x.name), nm)))) return { patient: c, by: "phone and name", auto: true };
-  if (ph && (c = find((x) => phone10(x.phone) === ph))) return { patient: c, by: "phone", auto: false };
-  if (nm && (c = find((x) => normName(x.name) === nm))) return { patient: c, by: "name", auto: false };
-  return null;
+  return candidates
+    .map((c) => {
+      const why = [reg && normReg(c.reg_no) === reg && "patient ID", ph && phone10(c.phone) === ph && "mobile", nm && loose(normName(c.name), nm) && "name"].filter(Boolean);
+      const score = (why.includes("patient ID") ? 4 : 0) + (why.includes("mobile") ? 2 : 0) + (why.includes("name") ? 1 : 0);
+      return { patient: c, by: why.join(", ").replace(/, ([^,]*)$/, " and $1"), likely: score >= 3, score };
+    })
+    .filter((m) => m.score)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ score, ...m }) => m);
 }
 
 /** wa.me link for a Bangladeshi mobile number (01XXXXXXXXX → 8801XXXXXXXXX). */
@@ -197,7 +206,7 @@ export function chatRecord(patient, visits, prefix) {
     patient: Object.fromEntries(PATIENT_FIELDS.map((k) => [k, patient[k] ?? null])),
     prescriptions: visits.map((v) => ({
       id: `${prefix}${v.seq}`, date: dmy(v.visit_date) || null, weight_kg: v.weight, bsa: v.bsa, concomitant_disease: v.concomitant_disease,
-      diagnosis: v.diagnosis, history: (v.history ?? []).map(line), rx: (v.rx ?? []).map(line), flags: (v.flags ?? []).map((f) => f.message),
+      diagnosis: v.diagnosis, summary: v.summary ?? null, history: (v.history ?? []).map(line), rx: (v.rx ?? []).map(line), flags: (v.flags ?? []).map((f) => f.message),
     })),
   };
 }
