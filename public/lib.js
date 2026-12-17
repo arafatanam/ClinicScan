@@ -14,8 +14,20 @@ export const DEFAULT_SETTINGS = {
   preprinted: false,  // print only the typed text, for pads with a printed header
   common_rx: ["Lexel 2.5mg", "Ositag 80mg", "Tamoxi 20mg", "Capecitabine 500mg", "Napadol (1+0+1)", "Daflon 500mg", "Mezest 160mg", "Rex (0+0+1)", "Syp. Mezest", "Cora Dx"],
   common_history: ["Ca Rt. Breast", "c̄ Axillary Mets", "Tru-Cut Biopsy Rt. Breast Lump", "Inv. Ductal Carcinoma NST Gr-II", "ER: , PR: , HER2: , Ki 67: ", "USG", "MRM", "BCS", "ALND", "Total Mastectomy"],
-  model: "gemini-3.5-flash-lite", // read the test prescription right in ~8 s; gemini-3.8-flash timed out (Dec 2026)
+  model: "gemini-3.5-flash-lite",      // scanning. Free tier; read the test prescription right in ~8 s (gemini-3.8-flash timed out, Dec 2026)
+  chat_model: "gemini-3.5-flash-lite", // chat. Free tier
 };
+
+export const CHAT_SYSTEM = `You are ClinicScan, an assistant to a doctor at a clinic in Bangladesh. The doctor is asking about one patient. Their saved record is below as JSON: the patient's details and their prescriptions (each with an id like RX-12 and a date). A photo of the prescription may be attached.
+
+Rules:
+- Answer from the record and the photo only. If something is not there, say so plainly. Never invent patient data.
+- When you use a prescription, name it by its id and date, e.g. (RX-12, 12-01-2027). Never show any other internal id.
+- Write every date as dd-mm-yyyy.
+- Be brief, like a clinician's handover note: short bullet lists, standard abbreviations, **bold** for key values. No preamble.
+- For a summary give: a one-line summary, diagnosis and receptor/biomarker results, treatment so far in date order, current medicines, and anything to double-check.
+- Point out possible errors (an implausible dose, a line marked unclear) and missing information when relevant.
+- You may discuss guidelines in general terms, but do not give orders or a prognosis. The doctor decides.`;
 
 export const EXTRACTION_SYSTEM = `You read doctors' prescriptions for a clinic in Bangladesh, photographed on a phone. They are usually handwritten, in English, Bangla or both.
 
@@ -153,4 +165,54 @@ export function waLink(phone, text) {
 export function ageLabel(age, sex) {
   if (!age) return "";
   return `${/^\d+$/.test(age) ? `${age} Yrs` : age}${sex ? ` [${sex[0].toUpperCase()}]` : ""}`;
+}
+
+/** "2026-12-10" → "10-12-2026". The clinic always reads dates as dd-mm-yyyy. */
+export const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso ?? "") ? iso.split("-").reverse().join("-") : iso ?? "");
+
+/** "10-12-2026", "10/12/26" or "10.12.2026" → "2026-12-10"; null if it is not a real date. */
+export function parseDmy(s) {
+  const m = /^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})\s*$/.exec(s ?? "");
+  if (!m) return null;
+  const [d, mo, y] = [+m[1], +m[2], m[3].length === 2 ? 2000 + +m[3] : +m[3]];
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCDate() !== d || t.getUTCMonth() !== mo - 1) return null;
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Split a server-sent-events buffer into complete chunks' text plus the unfinished remainder. */
+export function takeSSE(buf) {
+  const lines = buf.split(/\r?\n/);
+  const rest = lines.pop();
+  const texts = [];
+  for (const l of lines) if (l.startsWith("data:")) { try { texts.push(textOf(JSON.parse(l.slice(5)))); } catch { /* not a JSON chunk */ } }
+  return { texts, rest };
+}
+
+/** What the chat model sees: the record without internal ids, dates as dd-mm-yyyy, unclear lines marked. */
+export function chatRecord(patient, visits, prefix) {
+  const line = (l) => (l.conf < 0.6 ? `${l.text} (unclear handwriting${l.alt?.length ? `; could be ${l.alt.join(" / ")}` : ""})` : l.text);
+  return {
+    patient: Object.fromEntries(PATIENT_FIELDS.map((k) => [k, patient[k] ?? null])),
+    prescriptions: visits.map((v) => ({
+      id: `${prefix}${v.seq}`, date: dmy(v.visit_date) || null, weight_kg: v.weight, bsa: v.bsa, concomitant_disease: v.concomitant_disease,
+      diagnosis: v.diagnosis, history: (v.history ?? []).map(line), rx: (v.rx ?? []).map(line), flags: (v.flags ?? []).map((f) => f.message),
+    })),
+  };
+}
+
+/** A small Markdown subset for chat answers. Escapes first, so model output can never inject HTML. */
+export function renderMarkdown(src) {
+  const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?![*\w])/g, "$1<em>$2</em>");
+  let html = "", list = null;
+  for (const line of escapeHtml(src).split("\n")) {
+    const li = line.match(/^\s*([-*•]|\d+[.)])\s+(.*)/);
+    const tag = li ? (/\d/.test(li[1]) ? "ol" : "ul") : null;
+    if (list && tag !== list) { html += `</${list}>`; list = null; }
+    if (li) { if (!list) html += `<${(list = tag)}>`; html += `<li${/^\s{2,}/.test(line) ? ' class="sub"' : ""}>${inline(li[2])}</li>`; continue; } // indented = sub-point
+    const h = line.match(/^#{1,4}\s+(.*)/);
+    if (h) html += `<h4>${inline(h[1])}</h4>`;
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return list ? html + `</${list}>` : html;
 }

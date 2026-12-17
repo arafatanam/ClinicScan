@@ -1,7 +1,7 @@
 // ClinicScan API. The site's static files are served by Cloudflare (assets in ../public); only /api/* reaches this code.
 // Login is Cloudflare Access in front of the whole address; this code re-checks its token on every request.
 import { neon } from "@neondatabase/serverless";
-import { EXTRACTION_SYSTEM, DEFAULT_SETTINGS, textOf, parseJSON, normalizeReading, normalizePatient, normalizeVisit, matchPatient, normReg, phone10, normName } from "../public/lib.js";
+import { EXTRACTION_SYSTEM, CHAT_SYSTEM, DEFAULT_SETTINGS, textOf, takeSSE, chatRecord, parseJSON, normalizeReading, normalizePatient, normalizeVisit, matchPatient, normReg, phone10, normName } from "../public/lib.js";
 import { verifyAccessJwt } from "./auth.js";
 
 const MAX_PHOTO = 14e6; // characters of base64, about 10 MB
@@ -15,6 +15,10 @@ const SCHEMA = [
   `create index if not exists visits_patient on visits (patient_id, visit_date desc)`,
   `create index if not exists patients_updated on patients (updated_at desc)`,
   `create table if not exists settings (id int primary key, data jsonb not null)`,
+  // Chat about a patient (visit_id null) or about one prescription.
+  `create table if not exists messages (id bigserial primary key, patient_id uuid not null references patients on delete cascade,
+     visit_id uuid references visits on delete cascade, role text not null, text text not null, created_at timestamptz not null default now())`,
+  `create index if not exists messages_scope on messages (patient_id, visit_id, id)`,
 ];
 
 class HttpError extends Error {
@@ -25,13 +29,13 @@ let schemaReady; // created once per Worker instance
 let jwks;
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     try {
       const user = await authenticate(req, env);
       const sql = neon(env.DATABASE_URL);
       schemaReady ??= sql.transaction(SCHEMA.map((q) => sql.query(q))).catch((e) => { schemaReady = null; throw e; });
       await schemaReady;
-      return await route(req, env, sql, user);
+      return await route(req, env, sql, user, ctx);
     } catch (e) {
       if (!e.status) console.error(e);
       return json({ error: e.message }, e.status ?? 500);
@@ -53,7 +57,7 @@ async function authenticate(req, env) {
   }
 }
 
-async function route(req, env, sql, user) {
+async function route(req, env, sql, user, ctx) {
   const [, , res, id] = new URL(req.url).pathname.split("/"); // /api/<res>/<id>
   const m = req.method;
   const q = new URL(req.url).searchParams;
@@ -107,12 +111,12 @@ async function route(req, env, sql, user) {
     const { photo } = await req.json();
     const { mime, data } = parsePhoto(photo);
     const settings = await getSettings(sql);
-    const reading = normalizeReading(parseJSON(textOf(await gemini(env, settings.model, {
+    const reading = normalizeReading(parseJSON(textOf(await (await gemini(env, settings.model, {
       systemInstruction: { parts: [{ text: EXTRACTION_SYSTEM }] },
       contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data } }, { text: "Read this prescription." }] }],
       // Transcription needs little reasoning; high thinking made a page take over 100 s and time out.
       generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } },
-    }))));
+    })).json())));
     const p = reading.patient;
     const firstName = normName(p.name).split(" ").find((w) => w.length >= 3) ?? "";
     // Narrow to likely candidates in SQL; matchPatient decides.
@@ -138,6 +142,13 @@ async function route(req, env, sql, user) {
       if (row?.photo_key) await env.PHOTOS.delete(row.photo_key);
       return json({ ok: true });
     }
+  }
+
+  if (res === "chat") {
+    const pid = uuid(q.get("patient")), vid = q.get("visit") ? uuid(q.get("visit")) : null;
+    if (m === "GET") return json(await sql`select role, text, created_at from messages where patient_id = ${pid} and visit_id is not distinct from ${vid} order by id`);
+    if (m === "DELETE") { await sql`delete from messages where patient_id = ${pid} and visit_id is not distinct from ${vid}`; return json({ ok: true }); }
+    if (m === "POST") return chat(sql, env, ctx, pid, vid, String((await req.json()).text ?? "").trim().slice(0, 4000));
   }
 
   if (res === "photos" && id && m === "GET") {
@@ -201,27 +212,31 @@ async function getSettings(sql) {
 
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
-async function gemini(env, model, body) {
+async function gemini(env, model, body, stream = false) {
   if (!/^gemini-[\w.-]*flash[\w.-]*$/.test(model)) model = DEFAULT_SETTINGS.model; // cheap Flash models only
   const deadline = Date.now() + 45000;
   for (let attempt = 0; ; attempt++) {
     let r;
+    // The deadline covers waiting for the answer to start, not a long streamed answer.
+    const abort = new AbortController(), timer = setTimeout(() => abort.abort(), Math.max(1000, deadline - Date.now()));
     try {
-      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
+        signal: abort.signal,
       });
     } catch (e) {
-      if (e.name !== "TimeoutError") throw e;
+      if (e.name !== "AbortError") throw e;
       r = { status: 504, ok: false, statusText: "took too long" };
+    } finally {
+      clearTimeout(timer);
     }
-    if (r.ok) return r.json();
+    if (r.ok) return r;
     const busy = [429, 503, 504, 524].includes(r.status);
     // Busy is usually brief: retry after 2 s, 4 s while there is time; then try the fast model once.
     if (busy && Date.now() < deadline - 5000 && attempt < 2) { await new Promise((res) => setTimeout(res, 2000 * 2 ** attempt)); continue; }
-    if (busy && model !== FALLBACK_MODEL) return gemini(env, FALLBACK_MODEL, body);
+    if (busy && model !== FALLBACK_MODEL) return gemini(env, FALLBACK_MODEL, body, stream);
     let msg = r.statusText;
     try { msg = (await r.json()).error.message; } catch {}
     throw new HttpError(502, `The AI could not read it (${r.status}: ${msg}). Please try again.`);
@@ -241,3 +256,58 @@ function uuid(s) {
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
+
+/** Streams the answer as plain text and saves both sides of the exchange. */
+async function chat(sql, env, ctx, pid, vid, text) {
+  if (!text) throw new HttpError(400, "Type a question.");
+  const [patient] = await sql`select * from patients where id = ${pid}`;
+  if (!patient) throw new HttpError(404, "Patient not found");
+  const visits = vid
+    ? await sql`select * from visits where id = ${vid} and patient_id = ${pid}`
+    : await sql`select * from visits where patient_id = ${pid} order by visit_date nulls last, created_at`;
+  if (vid && !visits.length) throw new HttpError(404, "Prescription not found");
+  const history = (await sql`select role, text from messages where patient_id = ${pid} and visit_id is not distinct from ${vid} order by id desc limit 30`).reverse();
+  const settings = await getSettings(sql);
+
+  const parts = [{ text }];
+  if (vid && visits[0].photo_key) { // one prescription: let the model look at the photo too
+    const obj = await env.PHOTOS.get(visits[0].photo_key);
+    if (obj) parts.unshift({ inline_data: { mime_type: obj.httpMetadata?.contentType ?? "image/jpeg", data: toBase64(new Uint8Array(await obj.arrayBuffer())) } });
+  }
+  const r = await gemini(env, settings.chat_model, {
+    systemInstruction: { parts: [{ text: `${CHAT_SYSTEM}\n\nRECORD:\n${JSON.stringify(chatRecord(patient, visits, settings.id_prefix))}` }] },
+    contents: [...history.map((h) => ({ role: h.role, parts: [{ text: h.text }] })), { role: "user", parts }],
+    generationConfig: { thinkingConfig: { thinkingLevel: "low" } },
+  }, true);
+  await sql`insert into messages (patient_id, visit_id, role, text) values (${pid}, ${vid}, 'user', ${text})`;
+
+  const { readable, writable } = new TransformStream();
+  const out = writable.getWriter(), enc = new TextEncoder();
+  ctx.waitUntil((async () => {
+    let answer = "", buf = "";
+    try {
+      const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const { texts, rest } = takeSSE(buf + value);
+        buf = rest;
+        for (const t of texts) { answer += t; await out.write(enc.encode(t)); }
+      }
+    } catch (e) {
+      const note = `\n\n(The answer was cut off: ${e.message})`;
+      answer += note;
+      await out.write(enc.encode(note)).catch(() => {});
+    } finally {
+      if (answer.trim()) await sql`insert into messages (patient_id, visit_id, role, text) values (${pid}, ${vid}, 'model', ${answer})`.catch(console.error);
+      await out.close().catch(() => {});
+    }
+  })());
+  return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+}
+
+function toBase64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}

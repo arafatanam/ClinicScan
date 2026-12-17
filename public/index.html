@@ -4,18 +4,22 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ClinicScan</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><path d='M9 16h14M16 9v14' stroke='white' stroke-width='4' stroke-linecap='round'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><path d='M10 16h12M16 10v12' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@500;600&family=Inter:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;600&display=swap" />
   <link rel="stylesheet" href="styles.css" />
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="top no-print">
-    <a href="#/" class="brand">ClinicScan</a>
-    <nav><a href="#/">Patients</a><a href="#/settings">Settings</a></nav>
+    <a href="#/" class="brand">Clinic<span>Scan</span></a>
+    <nav><a href="#/" data-nav="list">Patients</a><a href="#/settings" data-nav="settings">Settings</a></nav>
   </header>
-  <main id="view" class="no-print"><p class="muted pad">Loading…</p></main>
+  <main id="view" class="no-print"><p class="muted">Loading…</p></main>
+  <aside id="chat" class="chat no-print" hidden aria-label="Ask about this patient"></aside>
   <div id="pad" aria-hidden="true"></div>
   <input type="file" id="photo-input" accept="image/*" hidden />
-  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="toast" class="no-print" role="status" aria-live="polite"></div>
 </body>
 </html>

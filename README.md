@@ -15,6 +15,8 @@ Photograph a prescription and the AI fills in the patient's record. The doctor c
 - **Print / PDF**: prints an A4 pad with the header from Settings. To get a PDF, choose "Save as PDF" in the print window; the file is named after the patient. **Pre-printed pads**: in Settings, choose to print only the text.
 - **BSA** is worked out from the weight with the Costeff formula, (4W + 7) / (W + 90).
 - The AI only copies what the doctor wrote. It does not diagnose.
+- **Ask**: a chat panel on a patient's page (about all their prescriptions) and on a saved prescription (about that one, with its photo, or all of them). Answers come only from the record; conversations are saved for everyone to see. Clear one with "Clear conversation".
+- **Dates** are always shown and typed as dd-mm-yyyy.
 
 ## Pieces
 
@@ -51,7 +53,7 @@ Done already: Neon project, `DATABASE_URL` and `GEMINI_API_KEY` secrets, R2 buck
 - **Add or remove a staff member**: Zero Trust → Access → Applications → clinicscan → Policies.
 - **Deploy after a change**: `cd worker && npm install && npx wrangler deploy`.
 - **Backup**: Settings → Download backup (records only; photos stay in R2). Neon also keeps its own history and can restore to any point in the last day on the free plan.
-- **Change the AI model**: Settings → Gemini model. `gemini-3.5-flash-lite` is the default (fast). `gemini-3.8-flash` may read messy handwriting better but is slow; after 45 seconds the app switches to the fast model.
+- **Change the AI models**: Settings → AI models (one for scanning, one for chat). Both default to the free `gemini-3.5-flash-lite`. On the free tier Google may use the data; turn on billing before real patients. If a model takes over 45 seconds, the app uses the fast one.
 
 ## Develop
 

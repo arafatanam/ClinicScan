@@ -1,6 +1,6 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { parseJSON, normalizeReading, normalizeVisit, matchPatient, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml } from "./public/lib.js";
+import { parseJSON, normalizeReading, normalizeVisit, matchPatient, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
 import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
@@ -59,5 +59,31 @@ await assert.rejects(verifyAccessJwt(await token({ ...good, exp: 999 }), jwks, o
 await assert.rejects(verifyAccessJwt(await token(good, "k2"), jwks, opts), /unknown signing key/);
 await assert.rejects(verifyAccessJwt((await token(good)).replace(/.$/, "A"), jwks, opts), /signature/);
 await assert.rejects(verifyAccessJwt(null, jwks, opts), /missing/);
+
+// Dates are always shown dd-mm-yyyy.
+assert.equal(dmy("2026-12-10"), "10-12-2026");
+assert.equal(parseDmy("10-12-2026"), "2026-12-10");
+assert.equal(parseDmy("1/2/27"), "2027-02-01");
+assert.equal(parseDmy("31-02-2026"), null);
+assert.equal(parseDmy("2026-12-10"), null);
+
+// Chat stream: a chunk split mid-line is kept for the next read; a bad line is skipped.
+const chunk = (t) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] } }] })}`;
+const sse = `${chunk("Hel")}\n\ndata: {oops\n${chunk("lo")}\n\n`;
+const s1 = takeSSE(sse.slice(0, 40)), s2 = takeSSE(s1.rest + sse.slice(40));
+assert.equal([...s1.texts, ...s2.texts].join(""), "Hello");
+
+// The chat model sees no internal ids, dates as dd-mm-yyyy, unclear lines marked.
+const rec = chatRecord({ id: "uuid-1", name: "A" }, [{ id: "uuid-2", seq: "7", visit_date: "2026-12-10", rx: [{ text: "Tab. Rex", conf: 0.4, alt: ["Rax"] }], history: [] }], "RX-");
+assert.equal(rec.prescriptions[0].id, "RX-7");
+assert.equal(rec.prescriptions[0].date, "10-12-2026");
+assert.match(rec.prescriptions[0].rx[0], /unclear handwriting; could be Rax/);
+assert.ok(!JSON.stringify(rec).includes("uuid-"));
+
+// Model output must never inject HTML.
+assert.ok(!renderMarkdown("<img src=x onerror=alert(1)> **b**").includes("<img"));
+assert.equal(renderMarkdown("- a\n- **b**\n\nok"), "<ul><li>a</li><li><strong>b</strong></li></ul><p>ok</p>");
+
+assert.equal(renderMarkdown("- a\n  - b"), '<ul><li>a</li><li class="sub">b</li></ul>');
 
 console.log("all checks passed");
