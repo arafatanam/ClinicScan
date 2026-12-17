@@ -164,14 +164,6 @@ export function matchPatients(p, candidates) {
     .map(({ score, ...m }) => m);
 }
 
-/** wa.me link for a Bangladeshi mobile number (01XXXXXXXXX → 8801XXXXXXXXX). */
-export function waLink(phone, text) {
-  let d = String(phone ?? "").replace(/\D/g, "");
-  if (/^01\d{9}$/.test(d)) d = "88" + d;
-  else if (/^1\d{9}$/.test(d)) d = "880" + d;
-  return `https://wa.me/${d}?text=${encodeURIComponent(text)}`;
-}
-
 export function ageLabel(age, sex) {
   if (!age) return "";
   return `${/^\d+$/.test(age) ? `${age} Yrs` : age}${sex ? ` [${sex[0].toUpperCase()}]` : ""}`;

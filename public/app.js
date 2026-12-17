@@ -1,4 +1,4 @@
-import { escapeHtml as esc, bsa, ageLabel, sexFromName, sortHistory, guessKind, waLink, dmy, parseDmy, renderMarkdown, PATIENT_FIELDS } from "./lib.js";
+import { escapeHtml as esc, bsa, ageLabel, sexFromName, sortHistory, guessKind, dmy, parseDmy, renderMarkdown, PATIENT_FIELDS } from "./lib.js";
 import { icon } from "./icons.js";
 
 const $ = (id) => document.getElementById(id);
@@ -204,7 +204,6 @@ function showEditor(e) {
           ${ed.visit_id ? `<button class="btn ghost danger" data-act="del-visit" aria-label="Delete prescription">${icon("trash")}</button>` : ""}
           <span class="muted small">${ed.seq ? esc(rxId(ed.seq)) : "Not saved"}</span>
           ${ed.patient_id ? `<button class="btn" data-act="chat" aria-label="Ask">${icon("chat")}<span class="lbl">Ask</span></button>` : ""}
-          <button class="btn" data-act="whatsapp" aria-label="WhatsApp">${icon("whatsapp")}<span class="lbl">WhatsApp</span></button>
           <button class="btn" data-act="print" aria-label="Print">${icon("printer")}<span class="lbl">Print</span></button>
           <button class="btn primary" data-act="save">${icon("check")}Save</button>
         </div>
@@ -240,10 +239,13 @@ function lineSection(key, title, chips) {
 }
 
 function matchBanner() {
-  if (ed.changing) return `<div class="note">
-    <label class="search">${icon("search")}<input id="pick-q" type="search" placeholder="Find the patient by name, patient no., ID or mobile" autocomplete="off" aria-label="Find patient" /></label>
-    <div id="pick-list"></div>
-    <div class="row">${ed.visit_id ? "" : `<button class="btn" data-act="pick-new">New patient</button>`}<button class="btn ghost" data-act="pick-cancel">Cancel</button></div></div>`;
+  if (ed.changing) return `<div class="picker">
+    <div class="picker-head"><h3>${ed.visit_id ? "Move to another patient" : "Choose the patient"}</h3>
+      <button class="icon-btn" data-act="pick-cancel" aria-label="Cancel">${icon("x")}</button></div>
+    <label class="search">${icon("search")}<input id="pick-q" type="search" placeholder="Name, patient no., ID or mobile" autocomplete="off" aria-label="Find patient" /></label>
+    <div id="pick-list" class="pick-list"><p class="muted small">Start typing to find the patient.</p></div>
+    ${ed.visit_id ? "" : `<button class="btn small" data-act="pick-new">${icon("plus")}Save as a new patient instead</button>`}
+  </div>`;
   const who = (x) => `<strong>${esc(x.name || "Unnamed")}</strong> <span class="muted">${esc([patientNo(x.pno), ageLabel(x.age, x.sex), x.reg_no && `ID ${x.reg_no}`, x.phone].filter(Boolean).join(" · "))}</span>`;
   const ms = ed.matches ?? [];
   // Never merge on our own: if the reading looks like any saved patient, the user says which (or new).
@@ -313,12 +315,11 @@ function renderPad() {
         <ul>${v.history.map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul></section>
     </div>
     ${s.preprinted || !s.visiting_hours ? "" : `<footer class="pad-foot">${esc(s.visiting_hours)}</footer>`}`;
-}
-
-function prescriptionText() {
-  const p = ed.patient, v = ed.visit;
-  return [settings.clinic_name, settings.doctor_name, "", `${p.name ?? ""}${p.age ? `, ${ageLabel(p.age, p.sex)}` : ""}`, `Date: ${dmy(v.visit_date)}  ${rxId(ed.seq)}`,
-    v.diagnosis && `Diagnosis: ${v.diagnosis}`, "", "Rx:", ...v.rx.map((l, i) => `${i + 1}. ${l.text}`)].filter((x) => x != null).join("\n").trim();
+  // Doctor and clinic names stay on one line each: shrink a long one until it fits its half of the page.
+  const pad = $("pad");
+  pad.classList.add("measure");
+  for (const el of pad.querySelectorAll(".pad-dr, .pad-cn")) for (let pt = 14; el.scrollWidth > el.clientWidth && pt > 8; ) el.style.fontSize = `${(pt -= 0.5)}pt`;
+  pad.classList.remove("measure");
 }
 
 // ---------- Chat about a patient or one prescription ----------
@@ -493,8 +494,14 @@ view.addEventListener("input", (e) => {
   } else if (t.id === "pick-q") {
     clearTimeout(view.pickTimer);
     view.pickTimer = setTimeout(async () => {
-      const rows = await api(`patients?q=${encodeURIComponent(t.value.trim())}`).catch((err) => (toast(err.message, true), []));
-      $("pick-list").innerHTML = rows.slice(0, 8).map((p, i) => `<button class="pick" data-act="pick" data-i="${i}"><strong>${esc(p.name || "Unnamed")}</strong> <span class="muted">${esc([patientNo(p.pno), ageLabel(p.age, p.sex), p.reg_no, p.phone].filter(Boolean).join(" · "))}</span></button>`).join("") || `<p class="muted small">No match.</p>`;
+      const q = t.value.trim();
+      // The patient it is already under is not a choice when moving.
+      const rows = q ? (await api(`patients?q=${encodeURIComponent(q)}`).catch((err) => (toast(err.message, true), []))).filter((p) => !(ed.visit_id && p.id === ed.patient_id)) : [];
+      $("pick-list").innerHTML = !q ? `<p class="muted small">Start typing to find the patient.</p>` : rows.slice(0, 8).map((p, i) => `<button class="pick" data-act="pick" data-i="${i}">
+          <span class="pick-name">${esc(p.name || "Unnamed")}</span>
+          <span class="muted small">${esc([patientNo(p.pno), ageLabel(p.age, p.sex), p.reg_no && `ID ${p.reg_no}`, p.phone].filter(Boolean).join(" · "))}</span>
+          ${p.visit_date ? `<span class="muted small">Last visit ${esc(dmy(p.visit_date))}${p.diagnosis ? ` · ${esc(p.diagnosis)}` : ""}</span>` : ""}
+        </button>`).join("") || `<p class="muted small">No patient matches “${esc(q)}”.</p>`;
       view.pickRows = rows;
     }, 250);
   }
@@ -570,9 +577,6 @@ view.addEventListener("click", async (e) => {
     document.title = `${(ed.patient.name ?? "Patient").replace(/[^\w]+/g, "_")}_${rxId(ed.seq)}_Prescription`; // the PDF's file name
     window.print();
     document.title = title;
-  } else if (act === "whatsapp") {
-    if (ed.dirty && !(await save())) return;
-    window.open(waLink(ed.patient.phone, prescriptionText()), "_blank", "noopener");
   } else if (act === "del-visit") {
     if (!confirm("Delete this prescription, its photo and its chat?")) return;
     try { await api(`visits/${ed.visit_id}`, { method: "DELETE" }); const pid = ed.patient_id; ed = null; location.hash = `#/p/${pid}`; } catch (err) { toast(err.message, true); }

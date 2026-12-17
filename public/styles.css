@@ -141,8 +141,16 @@ details[open].section > summary { margin-bottom: 1rem; }
 .tag .i { width: 15px; height: 15px; }
 .savebar { position: sticky; bottom: 0; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; justify-content: flex-end; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); padding: .75rem 0; margin-top: 1rem; border-top: 1px solid var(--line); }
 .savebar .muted { margin-right: auto; }
-.pick { display: flex; gap: .5rem; width: 100%; text-align: left; margin-top: .35rem; font: inherit; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); cursor: pointer; }
-.pick:hover { border-color: var(--mut); }
+.picker { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: .9rem; margin-bottom: .75rem; display: grid; gap: .65rem; }
+.picker-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.picker-head h3 { margin: 0; }
+.picker .search { margin: 0; }
+.picker > .btn { justify-self: start; }
+.pick-list { display: grid; gap: .4rem; max-height: 300px; overflow-y: auto; }
+.pick-list > p { margin: 0; padding: .25rem 0; }
+.pick { display: grid; gap: .15rem; width: 100%; text-align: left; font: inherit; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); cursor: pointer; }
+.pick:hover, .pick:focus-visible { border-color: var(--brand); background: var(--soft); outline: none; }
+.pick-name { font-weight: 600; }
 
 .reading { text-align: center; padding: 2rem 0; color: var(--mut); }
 .reading img { display: block; margin: 0 auto 1rem; max-width: min(380px, 100%); max-height: 50vh; border-radius: 10px; opacity: .6; }
@@ -205,23 +213,26 @@ body.chat-open main { margin-right: var(--chat-w); }
 #toast.show { transform: translate(-50%, 0); }
 #toast.error { background: var(--danger); color: #fff; }
 
-/* Prescription pad: only exists on paper */
-#pad { display: none; }
+/* Prescription pad: only exists on paper. Its layout is outside @media print so it can be measured before printing. */
+#pad { display: none; width: 186mm; font: 11pt/1.45 var(--bf), "Noto Sans Bengali", Arial, sans-serif; color: #000; }
+#pad.measure { display: block; position: absolute; left: -10000px; top: 0; }
+.pad-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12pt; border-bottom: 2px solid #000; padding-bottom: 6pt; margin-bottom: 8pt; font-size: 9.5pt; }
+.pad-head > div { flex: 1 1 0; min-width: 0; }
+.pad-dr, .pad-cn { font-size: 14pt; font-weight: 700; font-family: var(--hf), Arial, sans-serif; white-space: nowrap; } /* one line each; a long name is shrunk to fit (renderPad) */
+.pad-clinic { text-align: right; }
+.pad-space { height: 42mm; } /* room for a pre-printed header */
+.pad-pt { border-bottom: 1px solid #000; padding-bottom: 6pt; }
+.pad-row { display: flex; flex-wrap: wrap; gap: 4pt 18pt; }
+.pad-cols { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14pt; margin-top: 8pt; }
+.pad-cols section + section { border-left: 1px solid #000; padding-left: 12pt; }
+.pad-cols h4 { margin: 0 0 4pt; font-size: 11pt; }
+.pad-cols ol, .pad-cols ul { margin: 0; padding-left: 16pt; }
+.pad-cols li { margin-bottom: 4pt; break-inside: avoid; }
+.pad-foot { margin-top: 18pt; border-top: 1px solid #000; padding-top: 4pt; text-align: center; font-size: 9pt; }
 @media print {
   @page { size: A4; margin: 12mm; }
   .no-print { display: none !important; }
   body { background: #fff; }
-  #pad { display: block; font: 11pt/1.45 var(--bf), "Noto Sans Bengali", Arial, sans-serif; color: #000; }
-  .pad-head { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 2px solid #000; padding-bottom: 6pt; margin-bottom: 8pt; font-size: 9.5pt; }
-  .pad-dr, .pad-cn { font-size: 14pt; font-weight: 700; font-family: var(--hf), Arial, sans-serif; }
-  .pad-clinic { text-align: right; }
-  .pad-space { height: 42mm; } /* room for a pre-printed header */
-  .pad-pt { border-bottom: 1px solid #000; padding-bottom: 6pt; }
-  .pad-row { display: flex; flex-wrap: wrap; gap: 4pt 18pt; }
-  .pad-cols { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14pt; margin-top: 8pt; }
-  .pad-cols section + section { border-left: 1px solid #000; padding-left: 12pt; }
-  .pad-cols h4 { margin: 0 0 4pt; font-size: 11pt; }
-  .pad-cols ol, .pad-cols ul { margin: 0; padding-left: 16pt; }
-  .pad-cols li { margin-bottom: 4pt; break-inside: avoid; }
-  .pad-foot { margin-top: 18pt; border-top: 1px solid #000; padding-top: 4pt; text-align: center; font-size: 9pt; }
+  #pad { display: block; }
+}
 }

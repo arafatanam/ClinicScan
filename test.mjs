@@ -1,6 +1,6 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, waLink, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
+import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
 import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
@@ -30,7 +30,6 @@ assert.equal(guessKind("USG of W/A"), "investigation");
 assert.equal(guessKind("Ca Rt. Breast"), "diagnosis");
 assert.deepEqual(sortHistory([{ text: "MRM" }, { text: "Ca Rt. Breast" }, { text: "ER: 80%" }]).map((l) => l.text), ["Ca Rt. Breast", "ER: 80%", "MRM"]);
 
-assert.equal(waLink("01711-223344", "hi"), "https://wa.me/8801711223344?text=hi");
 
 // Matching a returning patient.
 const saved = [

@@ -1,6 +1,6 @@
 # ClinicScan
 
-Photograph a prescription and the AI fills in the patient's record. The doctor checks it, corrects anything wrong, and saves it. A new patient gets a new record. A returning patient is recognised and the visit is added to their record. The doctor can also write a prescription from scratch, print it on the clinic pad, save it as a PDF, or send it by WhatsApp.
+Photograph a prescription and the AI fills in the patient's record. The doctor checks it, corrects anything wrong, and saves it. A new patient gets a new record. A returning patient is recognised and the visit is added to their record. The doctor can also write a prescription from scratch, print it on the clinic pad or save it as a PDF.
 
 **Live:** https://clinicscan.arafatanam.workers.dev
 
