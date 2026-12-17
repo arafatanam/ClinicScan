@@ -193,9 +193,9 @@ function showEditor(e) {
         <div class="savebar">
           ${ed.visit_id ? `<button class="btn ghost danger" data-act="del-visit" aria-label="Delete prescription">${icon("trash")}</button>` : ""}
           <span class="muted small">${ed.seq ? esc(rxId(ed.seq)) : "Not saved"}</span>
-          ${ed.patient_id ? `<button class="btn" data-act="chat">${icon("chat")}Ask</button>` : ""}
-          <button class="btn" data-act="whatsapp">${icon("whatsapp")}WhatsApp</button>
-          <button class="btn" data-act="print">${icon("printer")}Print</button>
+          ${ed.patient_id ? `<button class="btn" data-act="chat" aria-label="Ask">${icon("chat")}<span class="lbl">Ask</span></button>` : ""}
+          <button class="btn" data-act="whatsapp" aria-label="WhatsApp">${icon("whatsapp")}<span class="lbl">WhatsApp</span></button>
+          <button class="btn" data-act="print" aria-label="Print">${icon("printer")}<span class="lbl">Print</span></button>
           <button class="btn primary" data-act="save">${icon("check")}Save</button>
         </div>
       </div>

@@ -47,6 +47,7 @@ Rules:
 - conf is your reading confidence for that line, 0 to 1. Below 0.6 means the doctor must check it.
 - When handwriting allows more than one reading, put the best in text and the others in alt. Never choose the clinically sensible reading if the handwriting does not support it.
 - Crossed-out text is not a line.
+- One line per medicine: a dose, frequency, duration or "cont." written under a medicine belongs on that medicine's line.
 
 Reply with ONLY a JSON object:
 {

@@ -1,6 +1,6 @@
 /* Design tokens. The style picker (fonts, palette, icons) changes only this block. */
 :root {
-  --hf: "IBM Plex Sans";   /* headings */
+  --hf: "Manrope";         /* headings (owner's pick, 17-12-2026: Manrope + Inter, Clinical teal, Lucide) */
   --bf: "Inter";           /* body */
   --bg: #f6f7f7; --card: #ffffff; --ink: #15201f; --mut: #5d6b69; --line: #dfe5e4;
   --brand: #0f766e; --on: #ffffff; --soft: #e8f3f1; --warn: #a15c07; --warnbg: #fdf6e7; --danger: #b42318;
@@ -14,7 +14,7 @@
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; }
 h1, h2, h3, .brand { font-family: var(--hf), "Noto Sans Bengali", system-ui, sans-serif; letter-spacing: -0.01em; }
-h1 { font-size: 1.6rem; line-height: 1.15; font-weight: 600; margin: 0; }
+h1 { font-size: 1.6rem; line-height: 1.15; font-weight: 700; margin: 0; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 1.75rem 0 .6rem; }
 h3 { font-size: .95rem; font-weight: 600; margin: 0; }
 p { margin: 0; }
@@ -25,7 +25,7 @@ a { color: var(--brand); }
 
 /* Header */
 .top { display: flex; align-items: center; gap: 1.5rem; height: 56px; padding: 0 max(16px, 3vw); background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
-.brand { font-weight: 600; font-size: 1.1rem; text-decoration: none; color: var(--ink); }
+.brand { font-weight: 700; font-size: 1.1rem; text-decoration: none; color: var(--ink); }
 .brand span { color: var(--brand); }
 .top nav { display: flex; gap: 1.25rem; }
 .top nav a { text-decoration: none; color: var(--mut); padding: 1rem 0; border-bottom: 2px solid transparent; }
@@ -144,6 +144,24 @@ details[open].section > summary { margin-bottom: 1rem; }
 .reading img { display: block; margin: 0 auto 1rem; max-width: min(380px, 100%); max-height: 50vh; border-radius: 10px; opacity: .6; }
 .spinner { display: inline-block; width: 14px; height: 14px; margin-right: .5rem; border: 2px solid var(--line); border-top-color: var(--brand); border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(1turn); } }
+
+/* Phones */
+@media (max-width: 600px) {
+  input, select, textarea { font-size: 16px; } /* below 16px iPhones zoom in on focus */
+  label > input, label > select, label > textarea { font-size: 16px; }
+  main { padding-top: 1rem; }
+  h1 { font-size: 1.35rem; }
+  .head { align-items: stretch; }
+  .head .actions { width: 100%; }
+  .head .actions .btn { flex: 1 0 auto; } /* never shrink below the label: wrap to a new row instead */
+  .icon-btn { width: 30px; }
+  .savebar .lbl { display: none; }
+  .savebar .btn:not(.primary) { width: 40px; padding: 0; }
+  .grid { gap: .6rem .75rem; }
+  .section { padding: .85rem; }
+  .chat { width: 100%; border-left: 0; }
+  .top { gap: 1rem; }
+}
 
 /* Settings */
 .settings { max-width: 680px; }
