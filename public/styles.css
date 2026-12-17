@@ -24,12 +24,13 @@ a { color: var(--brand); }
 .i { width: 18px; height: 18px; flex: none; }
 
 /* Header */
-.top { display: flex; align-items: center; gap: 1.5rem; height: 56px; padding: 0 max(16px, 3vw); background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.top { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.top-in { max-width: 1180px; margin: 0 auto; padding: 0 max(16px, 3vw); height: 56px; display: flex; align-items: center; justify-content: space-between; } /* same edges as main */
 .brand { font-weight: 700; font-size: 1.1rem; text-decoration: none; color: var(--ink); }
 .brand span { color: var(--brand); }
-.top nav { display: flex; gap: 1.25rem; }
-.top nav a { text-decoration: none; color: var(--mut); padding: 1rem 0; border-bottom: 2px solid transparent; }
-.top nav a.on { color: var(--ink); border-bottom-color: var(--ink); }
+.settings-link { display: inline-flex; align-items: center; gap: .45rem; height: 36px; padding: 0 .75rem; border-radius: 8px; color: var(--mut); text-decoration: none; font-weight: 500; }
+.settings-link:hover { color: var(--ink); background: var(--bg); }
+.settings-link.on { color: var(--brand); background: var(--soft); }
 main { max-width: 1180px; margin: 0 auto; padding: 1.5rem max(16px, 3vw) 3rem; transition: margin-right .15s; }
 
 /* Controls */
@@ -65,9 +66,9 @@ label.check input { width: 18px; height: 18px; }
 .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
 .head .meta { color: var(--mut); margin-top: .3rem; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
-.back { display: inline-flex; align-items: center; gap: .35rem; margin-bottom: .9rem; color: var(--mut); text-decoration: none; font-size: .9rem; }
-.back:hover { color: var(--ink); }
-.back .i { width: 16px; height: 16px; }
+.back { display: inline-flex; align-items: center; gap: .45rem; margin-bottom: 1rem; padding: .45rem .85rem .45rem .65rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); text-decoration: none; font-weight: 500; font-size: .95rem; max-width: 100%; }
+.back:hover { border-color: var(--brand); color: var(--brand); }
+.back .i { width: 18px; height: 18px; flex: none; }
 .section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin-top: 1rem; }
 .section > h2 { margin-top: 0; }
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; min-height: 32px; }
@@ -172,7 +173,8 @@ details[open].section > summary { margin-bottom: 1rem; }
   .grid { gap: .6rem .75rem; }
   .section { padding: .85rem; }
   .chat { width: 100%; border-left: 0; }
-  .top { gap: 1rem; }
+  .settings-link { width: 40px; padding: 0; justify-content: center; }
+  .settings-link .lbl { display: none; } /* gear icon only */
 }
 
 /* Settings */
@@ -209,8 +211,8 @@ body.chat-open main { margin-right: var(--chat-w); }
 @keyframes blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .spinner, .typing i { animation: none; } main { transition: none; } }
 
-#toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translate(-50%, 200%); background: var(--ink); color: var(--card); padding: .65rem 1.1rem; border-radius: var(--r); transition: transform .2s; z-index: 20; max-width: 90vw; }
-#toast.show { transform: translate(-50%, 0); }
+#toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translate(-50%, 200%); background: var(--ink); color: var(--card); padding: .65rem 1.1rem; border-radius: var(--r); transition: transform .2s, visibility .2s; visibility: hidden; z-index: 20; max-width: 90vw; }
+#toast.show { transform: translate(-50%, 0); visibility: visible; }
 #toast.error { background: var(--danger); color: #fff; }
 
 /* Prescription pad: only exists on paper. Its layout is outside @media print so it can be measured before printing. */

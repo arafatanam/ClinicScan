@@ -13,8 +13,10 @@
 </head>
 <body>
   <header class="top no-print">
-    <a href="#/" class="brand">Clinic<span>Scan</span></a>
-    <nav><a href="#/" data-nav="list">Patients</a><a href="#/settings" data-nav="settings">Settings</a></nav>
+    <div class="top-in">
+      <a href="#/" class="brand" title="All patients">Clinic<span>Scan</span></a>
+      <a href="#/settings" class="settings-link" data-nav="settings" aria-label="Settings"><span class="lbl">Settings</span></a>
+    </div>
   </header>
   <main id="view" class="no-print"><p class="muted">Loading…</p></main>
   <aside id="chat" class="chat no-print" hidden aria-label="Ask about this patient"></aside>

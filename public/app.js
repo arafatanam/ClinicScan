@@ -35,11 +35,13 @@ function toast(msg, isError) {
 }
 
 // ---------- Routing: #/ list, #/p/<id> patient, #/v/<id> prescription, #/new, #/settings ----------
+document.querySelector("[data-nav=settings]").insertAdjacentHTML("afterbegin", icon("settings"));
+
 async function route() {
   const [, page, id] = location.hash.split("/");
   if (page !== "new") ed = null; // #/new shows the editor prepared by a scan or "New prescription"
   closeChat();
-  for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === (page === "settings" ? "settings" : "list"));
+  document.querySelector("[data-nav=settings]").classList.toggle("on", page === "settings");
   try {
     if (page === "p") await showPatient(id);
     else if (page === "v") await showVisit(id);
@@ -97,7 +99,7 @@ async function showPatient(id) {
   lastPatient = { patient: p, visits };
   const field = (k, lbl, type = "text") => `<label>${lbl}<input data-pf="${k}" type="${type}" value="${esc(p[k] ?? "")}" /></label>`;
   view.innerHTML = `
-    <a href="#/" class="back">${icon("back")}Patients</a>
+    <a href="#/" class="back">${icon("back")}All patients</a>
     <div class="head">
       <div><h1>${esc(p.name || "Unnamed patient")}</h1>
         <p class="meta">${esc([patientNo(p.pno), ageLabel(p.age, p.sex), p.reg_no && `ID ${p.reg_no}`, p.phone, p.blood_group && `Blood ${p.blood_group}`].filter(Boolean).join(" · "))}</p></div>
@@ -173,7 +175,7 @@ function showEditor(e) {
   };
   const photoSrc = ed.photo ?? (ed.photo_key ? `/api/photos/${ed.photo_key}` : null);
   view.innerHTML = `
-    <a href="${ed.patient_id ? `#/p/${ed.patient_id}` : "#/"}" class="back">${icon("back")}${ed.patient_id ? esc(ed.saved_patient?.name || p.name || "Patient") : "Patients"}</a>
+    <a href="${ed.patient_id ? `#/p/${ed.patient_id}` : "#/"}" class="back">${icon("back")}${ed.patient_id ? `Back to ${esc(ed.saved_patient?.name || p.name || "patient")}` : "All patients"}</a>
     <div class="editor ${photoSrc ? "with-photo" : ""}">
       ${photoSrc ? `<figure class="photo"><a href="${esc(photoSrc)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(photoSrc)}" alt="Prescription photo" /></a></figure>` : ""}
       <div class="form">
