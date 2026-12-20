@@ -1,6 +1,6 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown } from "./public/lib.js";
+import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown, samePerson, normalizeUpdate, applyUpdate, diffRecord, fieldHistory, touchesRx, checkDoses, hasChanges, medicineHistory, addMissedRemovals } from "./public/lib.js";
 import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
@@ -89,5 +89,67 @@ assert.ok(!renderMarkdown("<img src=x onerror=alert(1)> **b**").includes("<img")
 assert.equal(renderMarkdown("- a\n- **b**\n\nok"), "<ul><li>a</li><li><strong>b</strong></li></ul><p>ok</p>");
 
 assert.equal(renderMarkdown("- a\n  - b"), '<ul><li>a</li><li class="sub">b</li></ul>');
+
+// A common name can have any number of saved patients: all are offered.
+assert.equal(matchPatients({ name: "Rahima Begum" }, Array.from({ length: 8 }, (_, i) => ({ id: i, name: "Rahima Begum" }))).length, 8);
+
+// Is a photo taken in X's chat of X?
+const X = { name: "Mrs. Rahima Begum", reg_no: "CS-1", phone: "01711223344" };
+assert.equal(samePerson({ name: "Rahima Begum" }, X), true);
+assert.equal(samePerson({ name: "Karim Uddin" }, X), false);
+assert.equal(samePerson({ name: "Rahima Begum", phone: "01900000000" }, X), false); // namesake
+assert.equal(samePerson({ name: "Rohima Bgm", reg_no: "cs 1" }, X), true); // the ID settles a misread name
+assert.equal(samePerson({ name: "Rahima Begum", reg_no: "CS-2" }, X), false);
+assert.equal(samePerson({}, X), true); // nothing to compare
+
+// Function calls arrive in the same stream as text.
+assert.deepEqual(takeSSE(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }, { functionCall: { name: "update_record", args: { weight: "70" } } }] } }] })}\n`).calls, [{ name: "update_record", args: { weight: "70" } }]);
+
+// Updates from chat.
+const base = { patient: { name: "A", phone: null }, visit: { weight: "58", rx: [{ text: "Tab. Napa 500mg 1+0+1" }, { text: "Tab. Tamoxi 20mg 0+0+1" }], history: [] } };
+const up = applyUpdate(base, normalizeUpdate({ weight: "70 kg", rx_remove: ["napa", "Tab. Zzz"], rx_add: ["Cap. Rex 1+0+0", "Tab. Chosen 5mg 1+0+0"], rx_ai: ["Tab. Chosen 5mg 1+0+0"], history_add: ["Hb 9.2"] }));
+assert.equal(up.visit.weight, "70");
+assert.deepEqual(applyUpdate(base, normalizeUpdate({ rx_add: ["Cap. Rex 1+0+0"], history_add: ["Hb 9.2"] }), true).visit.rx.map((l) => l.ai ?? false), [false, false, "heard"]); // sound-alike names: voice needs confirming
+assert.deepEqual(up.visit.rx.map((l) => [l.text, !!l.ai]), [["Tab. Tamoxi 20mg 0+0+1", false], ["Cap. Rex 1+0+0", false], ["Tab. Chosen 5mg 1+0+0", true]]);
+assert.deepEqual(up.missed, ["Tab. Zzz"]);
+assert.deepEqual(up.rows[0], { field: "weight", old: "58", new: "70" });
+assert.equal(base.visit.rx.length, 2); // the saved record is not touched
+assert.deepEqual(applyUpdate(base, normalizeUpdate({ rx_remove: ["Tab."] })).missed, ["Tab."]); // could mean either: remove neither
+assert.equal(normalizeUpdate({ weight: "heavy" }).weight, null);
+assert.equal(touchesRx(normalizeUpdate({ weight: "70" })), false);
+
+// A dose nobody gave never gets in as if the doctor said it (gemini-3.5-flash-lite invented one for "add omeprazole", Dec 2026).
+const doses = (u, ctx) => { const c = checkDoses(normalizeUpdate(u), { said: [], saved: [], suggested: [], ...ctx }); return [c.update.rx_add, c.update.rx_ai, c.ask]; };
+const ome = "Cap. Omeprazole 20mg 1+0+1 x 7 days";
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["add omeprazole"], saved: ["Tab. Tamoxi 20mg 0+0+1"] }), [[], [], ["Omeprazole"]]); // another medicine's 20mg does not count
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["add omeprazole 20mg 1+0+1 for 7 days"] }), [[ome], [], []]);
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["add omeprazole 20mg", "twice a day for 7 days"] }), [[ome], [], []]); // given over two messages
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["omeprazole 20mg 1+0+1"] })[2], ["Omeprazole"]); // the 7 days were made up
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["repeat the omeprazole"], saved: [ome] }), [[ome], [], []]);
+assert.deepEqual(doses({ rx_add: [ome] }, { said: ["yes add it"], suggested: [`Consider ${ome}`] }), [[ome], [ome], []]); // agreed to the AI's idea: needs confirming
+assert.deepEqual(doses({ rx_add: [ome], rx_ai: [ome] }, { said: ["you choose"] }), [[ome], [ome], []]);
+assert.deepEqual(doses({ rx_add: ["Omeprazole"] }, { said: ["add omeprazole"] }), [[], [], ["Omeprazole"]]);
+assert.deepEqual(doses({ rx_add: ["Drink plenty of water"] }, { said: ["tell her to drink water"] })[0], ["Drink plenty of water"]);
+assert.deepEqual(doses({ rx_add: ["Adv: CBC after 1 month"] }, { said: ["advise CBC in a month"] })[2], []);
+assert.deepEqual(checkDoses(normalizeUpdate({ rx_add: ["Tab. Napa 650mg 1+1+1"], rx_remove: ["Tab. Napa 500mg"] }), { said: ["increase the napa"], saved: ["Tab. Napa 500mg"], suggested: [] }).update.rx_remove, []);
+assert.equal(hasChanges(normalizeUpdate({})), false);
+const removed = (said, u = { rx_add: ["x"] }) => addMissedRemovals(normalizeUpdate(u), said, ["Tab. Napa 500mg 1+0+1", "Tab. Tamoxi 20mg 0+0+1"]).rx_remove;
+assert.deepEqual(removed("make today's prescription: remove the napa, and add Cap. Seclo 20mg"), ["Tab. Napa 500mg 1+0+1"]);
+assert.deepEqual(removed("stop napa and tamoxi"), ["Tab. Napa 500mg 1+0+1", "Tab. Tamoxi 20mg 0+0+1"]);
+assert.deepEqual(removed("remove napa but keep tamoxi"), ["Tab. Napa 500mg 1+0+1"]);
+assert.deepEqual(removed("do not stop napa, add Seclo"), []);
+assert.deepEqual(removed("remove napa", { rx_remove: ["Tab. Napa"] }), ["Tab. Napa"]);
+
+// Past values are kept.
+assert.deepEqual(diffRecord({ patient: X, visit: base.visit }, { patient: { ...X, phone: "018" }, visit: up.visit }).patient, [{ field: "phone", old: "01711223344", new: "018" }]);
+assert.deepEqual(diffRecord({ patient: null, visit: null }, { patient: X, visit: base.visit }), { patient: [], visit: [] });
+const vs = [{ id: "v2", visit_date: "2026-12-19", weight: "70" }, { id: "v1", visit_date: "2026-12-12", weight: "58" }, { id: "v0", visit_date: "2026-11-01", weight: "58" }];
+const ch = [{ field: "weight", visit_id: "v2", old: "69", new: "70", created_at: "2026-12-19T06:00:00Z" }, { field: "weight", visit_id: "v2", old: "68", new: "69", created_at: "2026-12-19T05:00:00Z" }, { field: "phone", visit_id: null, old: "017", new: "018", created_at: "2026-12-18T20:00:00Z" }];
+assert.deepEqual(fieldHistory("weight", {}, vs, ch).map((e) => [e.value, e.date]), [["70", "2026-12-19"], ["69", "2026-12-19"], ["68", "2026-12-19"], ["58", "2026-11-01"]]);
+assert.deepEqual(fieldHistory("phone", { phone: "018" }, vs, ch), [{ value: "018", date: "2026-12-19" }, { value: "017", date: "2026-12-19", until: true }]);
+
+// A medicine left out of the next prescription shows as stopped, even though no saved line was edited.
+assert.deepEqual(medicineHistory([{ id: "b", visit_date: "2026-12-19", rx: [{ text: "T" }, { text: "R" }] }, { id: "w", visit_date: "2026-12-15", rx: [] }, { id: "a", visit_date: "2026-12-12", rx: [{ text: "N" }, { text: "T" }] }], []),
+  [{ date: "2026-12-19", old: null, new: "R" }, { date: "2026-12-19", old: "N", new: null }]);
 
 console.log("all checks passed");

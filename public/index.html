@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
   <title>ClinicScan</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><path d='M10 16h12M16 10v12' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,12 +14,37 @@
 <body>
   <header class="top no-print">
     <div class="top-in">
-      <a href="#/" class="brand" title="All patients">Clinic<span>Scan</span></a>
-      <a href="#/settings" class="settings-link" data-nav="settings" aria-label="Settings"><span class="lbl">Settings</span></a>
+      <button id="nav-people" class="icon-btn" aria-label="Patients"></button>
+      <a href="#/" class="brand" title="New chat">Clinic<span>Scan</span></a>
+      <span class="spacer"></span>
+      <button id="nav-details" class="icon-btn" aria-label="Patient details" hidden></button>
+      <a id="nav-settings" href="#/settings" class="settings-link" aria-label="Settings"><span class="lbl">Settings</span></a>
     </div>
   </header>
-  <main id="view" class="no-print"><p class="muted">Loading…</p></main>
-  <aside id="chat" class="chat no-print" hidden aria-label="Ask about this patient"></aside>
+  <main id="shell" class="no-print">
+    <aside id="people" aria-label="Patients">
+      <button id="new-chat" class="btn primary" data-do="new-chat">New chat</button>
+      <label id="search-label" class="search"><input id="search" type="search" placeholder="Find a patient" autocomplete="off" aria-label="Find a patient by name, number, ID or mobile" /></label>
+      <nav id="people-list"></nav>
+    </aside>
+    <section id="chat" aria-label="Chat">
+      <div id="chat-title"></div>
+      <div id="chat-log" aria-live="polite"><p class="muted">Loading…</p></div>
+      <form id="chat-form">
+        <textarea id="chat-q" rows="1" aria-label="Message"></textarea>
+        <div class="compose">
+          <button id="photo-btn" type="button" class="btn" data-do="photo">Photo</button>
+          <button id="rx-btn" type="button" class="btn" data-do="prescription">Prescription</button>
+          <button id="mic-btn" type="button" class="btn primary icon-only" aria-label="Record a voice message"></button>
+          <button id="send-btn" type="submit" class="btn primary icon-only" aria-label="Send"></button>
+        </div>
+        <div id="voice" hidden></div>
+      </form>
+    </section>
+    <aside id="details" aria-label="Patient details"></aside>
+    <div id="scrim"></div>
+  </main>
+  <div id="view" class="no-print"></div>
   <div id="pad" aria-hidden="true"></div>
   <input type="file" id="photo-input" accept="image/*" hidden />
   <div id="toast" class="no-print" role="status" aria-live="polite"></div>
