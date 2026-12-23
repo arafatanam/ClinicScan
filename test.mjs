@@ -157,6 +157,7 @@ const pt = { name: "A", age: "50", sex: "female" };
 assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Tab. Napa 500mg 1+1+1 x 5 days" }, { text: "Cap. Seclo" }, { text: "Drink plenty of water" }] }), ["Strength of Seclo", "How often: Seclo", "How long: Seclo"]);
 assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Tab. Letrol 2.5 mg 0+0+1 চলবে" }, { text: "Cap. Seclo 20 mg 1+0+1 14 দিন" }, { text: "Inj. Zoledronic acid 4 mg every 3 weeks, 6 cycles" }] }), []);
 assert.deepEqual(missingDetails({}, { rx: [] }), ["Name", "Age", "Sex", "Weight", "Diagnosis"]);
+assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Calcium tablet 1+0+0" }, { text: "Adv: tablets after meals" }] }), ["Strength of Calcium", "How long: Calcium"]);
 assert.equal(transcriptText([{ lines: [{ who: "doctor", text: "কী সমস্যা?" }, { who: "other", text: "Sir, bed 4", aside: true }] }, { lines: [{ who: "patient", text: "বমি ভাব" }] }]), "Doctor: কী সমস্যা?\nPatient: বমি ভাব");
 assert.deepEqual(normalizeUpdate({ conflicts: ["Seclo: 20 mg said, 40 mg written"] }).conflicts, ["Seclo: 20 mg said, 40 mg written"]);
 assert.deepEqual(normalizeUpdate({ conflicts: ["Emistat: 8 mg 1+0+1 5 d said, 8 mg 1+0+1 5 d written"] }).conflicts, []);

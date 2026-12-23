@@ -135,11 +135,11 @@ const WHO = { doctor: "Doctor", patient: "Patient", other: "Other" };
 /** A recording's lines as text for the AI, set-aside lines left out. parts: [{lines: [{who, text, aside}]}] in order. */
 export const transcriptText = (parts) => parts.flatMap((p) => p.lines ?? []).filter((l) => !l.aside && str(l.text)).map((l) => `${WHO[l.who] ?? "Other"}: ${l.text}`).join("\n");
 
-const MEDICINE = /^\s*(tab|tablet|cap|capsule|syp|syr|syrup|inj|injection|susp|suspension|drop|drops|cream|oint|gel|sachet|supp)\b\.?/i;
+const MEDICINE = /\b(tab|tablet|tablets|cap|capsule|capsules|syp|syr|syrup|inj|injection|susp|suspension|drop|drops|cream|oint|gel|sachet|supp)\b\.?/gi;
 const STRENGTH = /\d\s*(mg|mcg|µg|g|gm|ml|iu|units?|%|mmol)\b|\d+\s*\/\s*\d+/i;
 const HOW_OFTEN = /\d\s*\+\s*\d|\b(od|bd|bid|tds|tid|qds|qid|hs|sos|prn|stat|daily|once|twice|thrice|weekly|hourly|times|every|night|morning)\b|বার|সকাল|রাত|দুপুর|প্রতিদিন/i;
 const HOW_LONG = /\d+\s*(days?|d|weeks?|wks?|w|months?|mo|m|cycles?)\b|\b(cont|continue|continued|ongoing|lifelong|till|until)\b|দিন|সপ্তাহ|মাস|চলবে/i;
-/** Crucial details still missing from a prescription, as short reminders. Medicines are lines that start with a form (Tab., Cap., …). */
+/** Crucial details still missing from a prescription, as short reminders. Medicines are lines naming a form (Tab., Cap., …), not advice. */
 /** A recorded appointment: "continue" on a new medicine only if it was said about that medicine; otherwise the gap stays visible. */
 export function dropUnsaidContinue(line, spoken) {
   const name = medicineName(line), said = String(spoken).split("\n").filter((l) => name && l.toLowerCase().includes(name));
@@ -151,7 +151,7 @@ export function missingDetails(patient, visit) {
   if (!str(visit?.weight)) out.push("Weight");
   if (!str(visit?.diagnosis)) out.push("Diagnosis");
   for (const { text } of visit?.rx ?? []) {
-    if (!MEDICINE.test(text)) continue;
+    if (!text.match(MEDICINE) || /^\s*(adv|advice|f\/u|follow)/i.test(text)) continue;
     const name = text.replace(MEDICINE, "").trim().split(/\s+/)[0] || text;
     if (!STRENGTH.test(text)) out.push(`Strength of ${name}`);
     if (!HOW_OFTEN.test(text)) out.push(`How often: ${name}`);
