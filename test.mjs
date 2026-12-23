@@ -1,6 +1,6 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
-import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown, samePerson, normalizeUpdate, applyUpdate, diffRecord, fieldHistory, touchesRx, checkDoses, hasChanges, medicineHistory, addMissedRemovals } from "./public/lib.js";
+import { parseJSON, normalizeReading, normalizeVisit, matchPatients, bsa, sexFromName, guessKind, sortHistory, ageLabel, escapeHtml, dmy, parseDmy, takeSSE, chatRecord, renderMarkdown, samePerson, normalizeUpdate, applyUpdate, diffRecord, fieldHistory, touchesRx, checkDoses, hasChanges, medicineHistory, addMissedRemovals, missingDetails, transcriptText, dropUnsaidContinue } from "./public/lib.js";
 import { verifyAccessJwt } from "./worker/auth.js";
 
 assert.deepEqual(parseJSON('```json\n{"x":1}\n```'), { x: 1 });
@@ -151,5 +151,19 @@ assert.deepEqual(fieldHistory("phone", { phone: "018" }, vs, ch), [{ value: "018
 // A medicine left out of the next prescription shows as stopped, even though no saved line was edited.
 assert.deepEqual(medicineHistory([{ id: "b", visit_date: "2026-12-19", rx: [{ text: "T" }, { text: "R" }] }, { id: "w", visit_date: "2026-12-15", rx: [] }, { id: "a", visit_date: "2026-12-12", rx: [{ text: "N" }, { text: "T" }] }], []),
   [{ date: "2026-12-19", old: null, new: "R" }, { date: "2026-12-19", old: "N", new: null }]);
+
+// The scribe's red list: crucial details still missing.
+const pt = { name: "A", age: "50", sex: "female" };
+assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Tab. Napa 500mg 1+1+1 x 5 days" }, { text: "Cap. Seclo" }, { text: "Drink plenty of water" }] }), ["Strength of Seclo", "How often: Seclo", "How long: Seclo"]);
+assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Tab. Letrol 2.5 mg 0+0+1 চলবে" }, { text: "Cap. Seclo 20 mg 1+0+1 14 দিন" }, { text: "Inj. Zoledronic acid 4 mg every 3 weeks, 6 cycles" }] }), []);
+assert.deepEqual(missingDetails({}, { rx: [] }), ["Name", "Age", "Sex", "Weight", "Diagnosis"]);
+assert.equal(transcriptText([{ lines: [{ who: "doctor", text: "কী সমস্যা?" }, { who: "other", text: "Sir, bed 4", aside: true }] }, { lines: [{ who: "patient", text: "বমি ভাব" }] }]), "Doctor: কী সমস্যা?\nPatient: বমি ভাব");
+assert.deepEqual(normalizeUpdate({ conflicts: ["Seclo: 20 mg said, 40 mg written"] }).conflicts, ["Seclo: 20 mg said, 40 mg written"]);
+assert.deepEqual(normalizeUpdate({ conflicts: ["Emistat: 8 mg 1+0+1 5 d said, 8 mg 1+0+1 5 d written"] }).conflicts, []);
+assert.deepEqual(normalizeUpdate({ conflicts: [{ medicine: "Seclo", detail: "20 mg said, 40 mg written" }] }).conflicts, ["Seclo: 20 mg said, 40 mg written"]);
+const talk = "Doctor: Letrol আগের মতো চলবে\nDoctor: আর ক্যালসিয়াম ট্যাবলেট প্রতিদিন একটা খাবেন\nDoctor: Calcium 500 mg daily";
+assert.equal(dropUnsaidContinue("Calcium tablet 1+0+0 x cont.", talk), "Calcium tablet 1+0+0");
+assert.equal(dropUnsaidContinue("Tab. Letrol 2.5 mg 0+0+1 - cont.", talk), "Tab. Letrol 2.5 mg 0+0+1 - cont.");
+assert.equal(dropUnsaidContinue("Tab. Emistat 8 mg 1+0+1 x 5 days", talk), "Tab. Emistat 8 mg 1+0+1 x 5 days");
 
 console.log("all checks passed");

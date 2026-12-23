@@ -56,6 +56,7 @@ export const UPDATE_TOOL = {
     rx_ai: { ...L, description: "the lines of rx_add that you chose yourself because the user asked you to" },
     rx_clear: { type: "BOOLEAN", description: "true to start the prescription from an empty medicine list" },
     prescription: { type: "BOOLEAN", description: "true when the user asks to make or write a prescription" },
+    conflicts: { ...L, description: "only for a recorded appointment: each point where the conversation clearly says something different from the open draft, as one short string; usually empty" },
     correct: { ...S, description: "the id of a saved prescription, only when the user corrects that saved prescription; otherwise leave out and the change goes on today's visit" },
   } },
 };
@@ -109,6 +110,55 @@ Write exactly what was said. Do not answer it, translate it, shorten it or add a
 - Medicine names: write the one that matches the sounds, not the one that fits the illness. Many are Bangladeshi brands, such as Seclo, Sergel, Maxpro, Losectil, Pantonix, Napa, Ace, Emistat, Omidon, Fexo, Monas, Tamoxi, Letrol, Xeloda, and those under CLINIC LIST. "সেকলো" is Seclo, not Xeloda.
 - Never guess a medicine name or a number you could not hear: write [unclear] in its place.
 Return JSON: {"text": "..."}. If nobody speaks, text is "".`;
+
+export const RECORD_SYSTEM = `You write down a recorded doctor's appointment at a clinic in Bangladesh, one piece of about half a minute at a time. People speak Bangla, English or both. EARLIER is the text of the piece before, for context only: do not repeat it. Its lines marked [set aside] were not about this patient.
+Write exactly what was said, line by line as people take turns. Do not answer, translate, shorten or add anything.
+- who: "doctor", "patient" (the patient or someone with them) or "other" (staff, a visitor, someone on the phone). Guess from the voice and what is said.
+- aside: true for talk clearly not about this patient's care: a staff member or visitor about another patient or clinic work, a phone call about something else. Set aside the whole exchange: their words, the doctor's replies to them and their "yes sir", until the talk returns to the patient. If EARLIER ends inside such an exchange, it may go on in this piece. Greetings and small talk with the patient are not aside.
+- Bangla words in Bangla script, never spelled in English letters. English words, medicine names, tests and medical terms in English letters with their usual spelling, even in a Bangla sentence.
+- Every number in English digits: "সত্তর কেজি" is "70 কেজি". A dose schedule said as "one zero one" or "এক শূন্য এক" is "1+0+1".
+- Medicine names: write the one that matches the sounds, not the one that fits the illness. Many are Bangladeshi brands, such as Seclo, Sergel, Maxpro, Losectil, Pantonix, Napa, Ace, Emistat, Omidon, Fexo, Monas, Tamoxi, Letrol, Xeloda, and those under CLINIC LIST. Tests are usually said as letters: CBC, LFT, RFT, ECG, USG, CT, MRI, CA 15-3, S. creatinine. Calcium is "Calcium".
+- Never guess a medicine name or a number you could not hear: write [unclear] in its place. Leave out "um", repeated words and background noise.
+Return JSON: {"lines": [{"who": "doctor", "text": "...", "aside": false}]}. If nobody speaks, lines is [].`;
+
+/** The scribe's request at the end of a recorded appointment. */
+export const SCRIBE_PROMPT = (transcript) => `This is today's recorded appointment with this patient. Speaker labels are guesses. Lines set aside as not about this patient are left out.
+
+${transcript}
+
+Act as the doctor's scribe. Call update_record once with every fact about this patient from the conversation: details (age, mobile, address), weight, the diagnosis the doctor states, complaints and symptoms with how long, findings, test results, past treatment the patient mentions, and the medicines the doctor prescribes or stops, with dose, frequency and duration exactly as said; leave out any part that was not said (never write "cont." unless the doctor said to continue), so the app can remind the doctor. Advice and the follow-up date go in rx_add as advice lines. Only what was said: nothing from your own knowledge, no medicines that were only discussed and not prescribed.
+A medicine the doctor stops goes in rx_remove if it is on the draft or the latest prescription; otherwise put "Stopped: <name>" in history_add. A medicine the patient says they take goes in history_add, not rx_add.
+If there is an OPEN DRAFT, it is the written prescription the doctor photographed. Never add a line for a medicine or advice the draft already has, even with a different dose or wording. Where the conversation clearly says something different from the draft (a different dose or schedule, a medicine the doctor said to stop), do not change the draft: list it in conflicts as one short string, e.g. "Seclo: 20 mg said, 40 mg written". Something written but not talked about is not a difference, and neither is the same thing in other words or another language. Usually there are none.
+Then reply with the main points in at most 6 short bullets.`;
+
+const WHO = { doctor: "Doctor", patient: "Patient", other: "Other" };
+/** A recording's lines as text for the AI, set-aside lines left out. parts: [{lines: [{who, text, aside}]}] in order. */
+export const transcriptText = (parts) => parts.flatMap((p) => p.lines ?? []).filter((l) => !l.aside && str(l.text)).map((l) => `${WHO[l.who] ?? "Other"}: ${l.text}`).join("\n");
+
+const MEDICINE = /^\s*(tab|tablet|cap|capsule|syp|syr|syrup|inj|injection|susp|suspension|drop|drops|cream|oint|gel|sachet|supp)\b\.?/i;
+const STRENGTH = /\d\s*(mg|mcg|µg|g|gm|ml|iu|units?|%|mmol)\b|\d+\s*\/\s*\d+/i;
+const HOW_OFTEN = /\d\s*\+\s*\d|\b(od|bd|bid|tds|tid|qds|qid|hs|sos|prn|stat|daily|once|twice|thrice|weekly|hourly|times|every|night|morning)\b|বার|সকাল|রাত|দুপুর|প্রতিদিন/i;
+const HOW_LONG = /\d+\s*(days?|d|weeks?|wks?|w|months?|mo|m|cycles?)\b|\b(cont|continue|continued|ongoing|lifelong|till|until)\b|দিন|সপ্তাহ|মাস|চলবে/i;
+/** Crucial details still missing from a prescription, as short reminders. Medicines are lines that start with a form (Tab., Cap., …). */
+/** A recorded appointment: "continue" on a new medicine only if it was said about that medicine; otherwise the gap stays visible. */
+export function dropUnsaidContinue(line, spoken) {
+  const name = medicineName(line), said = String(spoken).split("\n").filter((l) => name && l.toLowerCase().includes(name));
+  return said.some((l) => /\b(cont|continue)|চলবে|চালিয়ে/i.test(l)) ? line : line.replace(/\s*[-–—,]?\s*(x\s*)?\b(cont\.?|continued?)(?=\s|$)/gi, "").trim();
+}
+
+export function missingDetails(patient, visit) {
+  const out = [["name", "Name"], ["age", "Age"], ["sex", "Sex"]].filter(([k]) => !str(patient?.[k])).map(([, t]) => t);
+  if (!str(visit?.weight)) out.push("Weight");
+  if (!str(visit?.diagnosis)) out.push("Diagnosis");
+  for (const { text } of visit?.rx ?? []) {
+    if (!MEDICINE.test(text)) continue;
+    const name = text.replace(MEDICINE, "").trim().split(/\s+/)[0] || text;
+    if (!STRENGTH.test(text)) out.push(`Strength of ${name}`);
+    if (!HOW_OFTEN.test(text)) out.push(`How often: ${name}`);
+    if (!HOW_LONG.test(text)) out.push(`How long: ${name}`);
+  }
+  return out;
+}
 
 export function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -304,12 +354,12 @@ export function normalizeUpdate(u = {}) {
   return {
     patient, weight: weight && bsa(weight) ? weight : null, diagnosis: str(u?.diagnosis), concomitant_disease: str(u?.concomitant_disease),
     history_add: list(u?.history_add), history_remove: list(u?.history_remove), rx_add: list(u?.rx_add), rx_remove: list(u?.rx_remove), rx_ai: list(u?.rx_ai),
-    rx_clear: u?.rx_clear === true, prescription: u?.prescription === true, correct: str(u?.correct),
+    rx_clear: u?.rx_clear === true, prescription: u?.prescription === true, correct: str(u?.correct), conflicts: list(arr(u?.conflicts).map((c) => (c && typeof c === "object" ? Object.values(c).join(": ") : c))).filter((c) => { const m = /:\s*(.+?)\s+said,\s*(.+?)\s+written/i.exec(c); return !m || lineKey(m[1]) !== lineKey(m[2]); }), // "X said, X written" is no difference
   };
 }
 const numbers = (t) => String(t).replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)*/g)?.map((n) => n.replace(/\s/g, "")) ?? [];
 const NOT_A_NAME = /^(tab|tablet|cap|capsule|syp|syrup|inj|injection|susp|cream|gel|oint|drop|drops|sachet|suppository|days?|weeks?|months?|for|after|before|food|meal|daily|once|twice|then|with|every|hours?|cont|continue|night|morning|units?)$/i;
-const medicineName = (t) => (String(t).match(/[\p{L}\p{M}]{3,}/gu) ?? []).filter((w) => !NOT_A_NAME.test(w)).sort((a, b) => b.length - a.length)[0]?.toLowerCase() ?? "";
+export const medicineName = (t) => (String(t).match(/[\p{L}\p{M}]{3,}/gu) ?? []).filter((w) => !NOT_A_NAME.test(w)).sort((a, b) => b.length - a.length)[0]?.toLowerCase() ?? "";
 const SAYS_HOW_OFTEN = /\b(daily|once|twice|thrice|times|od|bd|bid|tds|tid|qds|qid|hs|night|morning|noon|evening|hourly|weekly)\b|বার|দিন|রাত|সকাল|[১-৯]/i;
 
 /**

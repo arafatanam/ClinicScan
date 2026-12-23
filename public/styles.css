@@ -288,6 +288,43 @@ div.fact, .fact > summary { display: grid; grid-template-columns: 6.5rem minmax(
   .compose { flex: none; }
 }
 
+/* Recording an appointment */
+#chat-title { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+#chat-name { flex: 1 1 14rem; }
+#rec-bar { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+#rec-bar:empty { display: none; }
+.rec-on { display: inline-flex; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; font-weight: 600; margin-right: .25rem; }
+.rec-on.paused .rec-dot { animation: none; background: var(--mut); }
+.card.rec { padding: 0; align-self: stretch; }
+.rec > summary { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .7rem 1rem; cursor: pointer; }
+.rec > summary > .i { color: var(--danger); }
+.rec-lines { padding: 0 1rem .75rem; border-top: 1px solid var(--line); max-height: 60vh; overflow-y: auto; }
+.rec-part { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: .25rem; padding-top: .5rem; }
+.rec-play .i { width: 14px; height: 14px; }
+.rl { margin: 0 0 .35rem; font-size: .92rem; overflow-wrap: anywhere; }
+.rl b { font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; margin-right: .25rem; }
+.who-doctor { color: var(--brand); } .who-patient { color: #6941c6; } .who-other { color: var(--mut); }
+.rl .link { font-size: .8rem; color: var(--mut); margin-left: .35rem; opacity: 0; }
+.rl:hover .link, .rl .link:focus-visible, .rl.aside .link { opacity: 1; }
+@media (hover: none) { .rl .link { opacity: 1; } }
+.rl.aside { color: var(--mut); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--mut) 50%, transparent); }
+.rl.aside .link { text-decoration-line: underline; }
+.red-list { margin-top: .85rem; padding: .65rem .85rem; border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); background: color-mix(in srgb, var(--danger) 6%, var(--card)); border-radius: var(--r); color: var(--danger); font-size: .9rem; }
+.red-list p { display: flex; align-items: center; gap: .4rem; }
+.red-list ul { margin: .3rem 0 0; padding-left: 1.6rem; }
+#photo-dialog { border: 0; border-radius: 12px; padding: 1.25rem 1.4rem; width: min(440px, calc(100vw - 2rem)); box-shadow: 0 20px 50px rgb(0 0 0 / .25); }
+#photo-dialog::backdrop { background: rgb(0 0 0 / .35); }
+#photo-dialog h2 { margin: 0 0 .4rem; }
+#photo-dialog .btn { white-space: normal; text-align: left; }
+.qr { display: grid; place-items: center; width: 230px; height: 230px; margin: 1rem auto .5rem; }
+.qr svg { width: 100%; height: 100%; }
+/* The phone's page from the QR code */
+body.snap .top { display: none; }
+.snap-page { max-width: 480px; margin: 0 auto; display: grid; gap: 1rem; justify-items: center; text-align: center; padding-top: 1rem; }
+.snap-page .row { justify-content: center; }
+.snap-img { max-width: 100%; max-height: 55vh; border-radius: 8px; border: 1px solid var(--line); }
+.snap-msg { display: flex; gap: .5rem; align-items: center; font-size: 1.1rem; margin-top: 2rem; }
+
 #toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translate(-50%, 200%); background: var(--ink); color: var(--card); padding: .65rem 1.1rem; border-radius: var(--r); transition: transform .2s, visibility .2s; visibility: hidden; z-index: 20; max-width: 90vw; }
 #toast.show { transform: translate(-50%, 0); visibility: visible; }
 #toast.error { background: var(--danger); color: #fff; }

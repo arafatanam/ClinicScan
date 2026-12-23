@@ -9,6 +9,7 @@ Photograph a prescription, discuss the patient with an AI assistant, and print. 
 ## How it works
 
 - **Photo**: the AI reads the prescription and shows what it read in the chat. Lines it couldn't read clearly are yellow, with other possible readings to tap. **Save** files it; the AI then comments on the case.
+- **Record an appointment** (laptop, Chrome or Edge): **Record appointment** in the chat's title. The conversation is written down every half minute or so, by speaker (Doctor, Patient, Other; a best guess). Talk not about this patient (a staff question, a phone call) is greyed as **set aside**; tap any line to set it aside or bring it back. **Pause** when someone comes in. **Done** shows a QR code: scan it with the phone, take the prescription photo, and it appears on the laptop (or choose a file, or **Skip**). The AI then fills the draft from the conversation and the photo: medicines from the conversation need **Confirm**, the photo's lines are never changed, and differences show in red with crucial missing details (name, age, sex, weight, diagnosis, each medicine's strength, how often and how long). Record again in the same chat to continue. A reload during a recording offers **Resume**. If the conversation names another patient, the chat asks before anything goes in, and the recording moves with the choice. Each piece can be played back; audio is deleted after 30 days (R2 lifecycle rule on `rec/`), the written conversation stays. Free plan: about 2 AI requests a minute while recording, so about 25 ten-minute appointments a day.
 - **Voice**: tap the microphone and speak, in Bangla, English or both (up to 3 minutes). The send arrow sends it straight away; **Done** puts the words in the message box to check first. From there it is the same as a typed message. Medicines added by voice must be confirmed before saving, because names can sound alike. Words it couldn't hear show as [unclear] and are never sent without a look. The recording goes to Gemini to be written down and is not kept by this app.
 - **Same patient?** If the patient might already be saved (same patient ID, mobile or name), the chat asks: **Yes** or **New patient**, or a list to pick from when there are several. Patients with the same name are told apart by patient number (P-0001, …), age and mobile.
 - **Wrong chat**: a photo or message about someone else in an open patient's chat is not added there. The chat offers to switch to the right patient's chat, or a new one, and takes the photo or message along. "No, this is …" keeps it. A message that names nobody can't be detected, so every Save button names the patient.
@@ -26,7 +27,7 @@ Photograph a prescription, discuss the patient with an AI assistant, and print. 
 |---|---|---|
 | Site + API | Cloudflare Worker `clinicscan` (`worker/`, site files in `public/`) | code only |
 | Records | Neon Postgres (Singapore) | patients, prescriptions, past values, conversations, settings |
-| Photos | Cloudflare R2 bucket `clinicscan-photos` | one photo per scanned prescription |
+| Photos | Cloudflare R2 bucket `clinicscan-photos` | one photo per scanned prescription; recordings under `rec/` (deleted after 30 days); phone photos under `snap/` (1 day) |
 | Login | Cloudflare Access (Zero Trust) | the list of allowed staff emails |
 | AI | Google Gemini, called by the Worker | nothing stored |
 
@@ -67,4 +68,4 @@ npx wrangler dev --remote --var AUTH:off   # http://localhost:8787, real databas
 
 While `"AUTH": "off"` is in `wrangler.jsonc` the live site has no login either; remove it when testing ends.
 
-`public/lib.js` holds the AI instructions and the pure helpers, shared by the page and the Worker. `public/chat.js` is the main screen, `public/app.js` the form and settings, and `public/core.js` what both use. `worker/index.js` is the API.
+`public/lib.js` holds the AI instructions and the pure helpers, shared by the page and the Worker. `public/chat.js` is the main screen, `public/record.js` recording an appointment and the QR pop-up, `public/qrcode.js` the QR encoder (qrcode-generator, MIT), `public/app.js` the form and settings, and `public/core.js` what both use. `worker/index.js` is the API.

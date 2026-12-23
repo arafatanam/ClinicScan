@@ -1,6 +1,6 @@
 import { escapeHtml as esc, bsa, ageLabel, sexFromName, sortHistory, guessKind, aiNote, dmy, parseDmy, PATIENT_FIELDS } from "./lib.js";
 import { icon } from "./icons.js";
-import { $, api, toast, settings, today, rxId, patientNo, sexSelect, fillFromSaved, findMatches, saveEd, printEd } from "./core.js";
+import { $, api, toast, settings, today, rxId, patientNo, sexSelect, fillFromSaved, findMatches, saveEd, printEd, shrink } from "./core.js";
 import { openChat, currentDraft, draftSaved, chatUnsaved, chatPatientId } from "./chat.js";
 
 const view = $("view");
@@ -11,7 +11,8 @@ for (const [id, name] of [["nav-people", "users"], ["nav-details", "file"], ["na
 
 async function route() {
   const [, page, id] = location.hash.split("/");
-  const inChat = !["v", "new", "settings"].includes(page);
+  const inChat = !["v", "new", "settings", "snap"].includes(page);
+  document.body.classList.toggle("snap", page === "snap");
   ed = null;
   document.body.dataset.pane = "";
   document.body.classList.toggle("page", !inChat);
@@ -20,6 +21,7 @@ async function route() {
     if (page === "v") await showVisit(id);
     else if (page === "new") currentDraft() ? showEditor(currentDraft()) : location.replace("#/");
     else if (page === "settings") showSettings();
+    else if (page === "snap") await showSnap(id);
     else await openChat(page === "p" ? id : null);
   } catch (e) {
     if (inChat) { document.body.classList.add("page"); }
@@ -297,6 +299,31 @@ view.addEventListener("click", async (e) => {
     } catch (err) { toast(err.message, true); }
   }
 });
+
+// ---------- The phone's page from the QR code: one photo for the laptop ----------
+async function showSnap(token) {
+  const { patient_name, status } = await api(`photo-links/${token}`);
+  const page = (body) => (view.innerHTML = `<div class="snap-page"><p class="brand">Clinic<span>Scan</span></p>${body}</div>`);
+  const ended = { expired: "This code has expired. Press Done again on the laptop for a new one.", sent: "The photo was sent. You can close this page.", used: "The photo was sent. You can close this page." };
+  if (ended[status]) return page(`<p class="snap-msg">${esc(ended[status])}</p>`);
+  const take = (label, cls) => `<label class="btn ${cls} big">${icon("camera")}${label}<input type="file" accept="image/*" capture="environment" hidden /></label>`;
+  page(`<h1>Prescription photo</h1><p class="muted">For ${esc(patient_name || "a new patient")}</p>${take("Take photo", "primary")}`);
+  let photo = null;
+  view.onchange = async (e) => {
+    if (!e.target.files?.[0]) return;
+    photo = await shrink(e.target.files[0]).catch(() => null);
+    if (!photo) return toast("This photo could not be opened. Please take it again.", true);
+    page(`<h1>Prescription photo</h1><p class="muted">For ${esc(patient_name || "a new patient")}</p><img class="snap-img" src="${esc(photo)}" alt="The photo" />
+      <div class="row"><button class="btn primary big" id="snap-send">${icon("send")}Send</button>${take("Retake", "")}</div>`);
+  };
+  view.onclick = async (e) => {
+    const b = e.target.closest("#snap-send");
+    if (!b) return;
+    b.disabled = true;
+    try { await api(`photo-links/${token}`, { method: "PUT", body: { photo } }); page(`<p class="snap-msg">${icon("check")}Sent. You can close this page.</p>`); view.onchange = view.onclick = null; }
+    catch (err) { toast(err.message, true); b.disabled = false; }
+  };
+}
 
 // ---------- Settings ----------
 function showSettings() {

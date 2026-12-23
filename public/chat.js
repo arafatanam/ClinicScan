@@ -1,12 +1,16 @@
 // The main screen: patient list, chat, and the open patient's details.
-import { escapeHtml as esc, ageLabel, bsa, dmy, dayOf, renderMarkdown, samePerson, normalizeUpdate, touchesRx, applyUpdate, aiNote, fieldHistory, medicineHistory, FIELD_LABELS, PATIENT_FIELDS } from "./lib.js";
+import { escapeHtml as esc, ageLabel, bsa, dmy, dayOf, renderMarkdown, samePerson, normalizeUpdate, touchesRx, applyUpdate, aiNote, missingDetails, transcriptText, fieldHistory, medicineHistory, FIELD_LABELS, PATIENT_FIELDS } from "./lib.js";
 import { icon } from "./icons.js";
+import { recordingHtml, renderRecBar, recActions, pauseRecording, recordingNow, leftOpen, keepOpen, forgetOpen } from "./record.js";
 import { $, api, send, toast, settings, today, rxId, patientNo, sexSelect, blankEditor, fillFromSaved, findMatches, saveEd, printEd, shrink, asDataUrl, nonEmpty } from "./core.js";
 
 // patient: null until a new chat is saved. draft: the one prescription on screen that is not saved. ask: "this is another patient, switch?"
-const fresh = () => ({ patient: null, visits: [], changes: [], log: [], draft: null, ask: null, reading: null, busy: false, isNew: false });
+// recs: recorded appointments by id. scribe: a finished recording waiting for its photo, then the scribe.
+const fresh = () => ({ patient: null, visits: [], changes: [], log: [], recs: {}, scribe: null, draft: null, ask: null, reading: null, busy: false, isNew: false });
 let C = fresh();
-let carry = null; // what moves along when the chat switches: {draft, log, photo, reading, text, isNew, review}
+let carry = null; // what moves along when the chat switches: {draft, log, photo, reading, text, isNew, review, scribe}
+
+export const chat = () => C;
 
 export const currentDraft = () => C.draft;
 export const chatPatientId = () => C.patient?.id ?? null;
@@ -28,34 +32,40 @@ export async function openChat(id) {
   carry = null;
   dropVoice();
   // Coming back from the form or Settings: carry on where it was.
-  if (!c && chatPatientId() === (id ?? null) && chatUnsaved()) {
+  if (!c && chatPatientId() === (id ?? null) && (chatUnsaved() || recordingNow()?.chat === C)) {
     if (C.draft) await findMatches(C.draft).catch((e) => toast(e.message, true));
     if (id) await loadRecord(C);
     return render();
   }
+  if (recordingNow()?.state === "recording") { pauseRecording(); toast("The recording is paused. Resume it in its chat."); }
   const me = (C = { ...fresh(), isNew: !!c?.isNew });
   if (id) {
     $("chat-log").innerHTML = `<p class="muted">Loading…</p>`;
     if (c?.log?.length) await keepMessages(id, c.log);
     await Promise.all([loadRecord(me, id), api(`chat?patient=${id}`).then((log) => (me.log = log))]);
   } else if (c?.log) me.log = c.log;
+  else if (!c) await leftOpen(me);
+  if (c?.scribe && !me.recs[c.scribe]) me.recs[c.scribe] = await api(`recordings/${c.scribe}`);
+  me.scribe = c?.scribe ?? null;
   if (me !== C) return; // another chat was opened meanwhile
   if (c?.draft) { me.draft = c.draft; if (me.patient) fillFromSaved(me.draft, me.patient); }
   render();
   loadPeople();
   if (c?.reading) await usePhoto(c.photo, c.reading, [], true);
+  else if (me.scribe) await runScribe(me.scribe);
   if (c?.text) await say(c.text, { same: true, heard: c.heard });
   if (c?.review) await say("", { review: c.review });
 }
 
 async function loadRecord(chat, id = chat.patient.id) {
-  const { patient, visits, changes } = await api(`patients/${id}`);
-  Object.assign(chat, { patient, visits, changes });
+  const { patient, visits, changes, recordings } = await api(`patients/${id}`);
+  Object.assign(chat, { patient, visits, changes, recs: { ...chat.recs, ...Object.fromEntries(recordings.map((r) => [r.id, r])) } });
 }
 const keepMessages = (id, log) => api(`messages?patient=${id}`, { method: "POST", body: { messages: log.filter((m) => m.text && !m.failed).map(({ role, text, data, visit_id }) => ({ role, text, data, visit_id })) } });
 
 function newChat() {
   if (chatUnsaved() && !confirm("Start a new chat? What is not saved here will be lost.")) return;
+  if (!C.patient) forgetOpen(); // an unsaved chat's recording is left behind with it
   go(null);
 }
 
@@ -78,13 +88,14 @@ function renderPeople() {
 function render() {
   renderPeople();
   renderDetails();
-  $("chat-title").innerHTML = C.patient ? `<strong>${esc(C.patient.name || "Unnamed")}</strong> <span class="muted small">${esc(about(C.patient))}</span>` : `<strong>New chat</strong>`;
+  $("chat-name").innerHTML = C.patient ? `<strong>${esc(C.patient.name || "Unnamed")}</strong> <span class="muted small">${esc(about(C.patient))}</span>` : `<strong>New chat</strong>`;
   $("nav-details").hidden = !C.patient;
   $("chat-q").placeholder = C.patient ? `Message about ${C.patient.name || "this patient"}` : "Type or say the patient's details";
   renderLog(); // last: the title and the message box set how tall the chat is, and it scrolls to its end
 }
 
-function renderLog() {
+export function renderLog() {
+  renderRecBar();
   const log = $("chat-log");
   log.innerHTML = C.log.map(messageHtml).join("")
     + (C.log.length || C.draft || C.ask || C.reading ? "" : C.patient ? emptyPatient() : emptyNew())
@@ -99,6 +110,7 @@ const emptyNew = () => `<div class="hello"><h1>Take a picture, discuss, print.</
 const emptyPatient = () => `<div class="suggest"><p class="muted">Ask anything about this patient, or tell me what has changed.</p>${["Case summary", "What should I check next?", "Make today's prescription"].map((s) => `<button class="tag" data-say="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
 
 function messageHtml(m, i) {
+  if (m.data?.recording) return recordingHtml(C.recs[m.data.recording]);
   if (m.role === "user") return `<div class="msg user">${esc(m.text)}</div>`;
   const body = m.failed ? `<p class="error-text">${esc(m.text)}</p>` : m.text ? renderMarkdown(m.text) : `<span class="typing"><i></i><i></i><i></i></span>`;
   return `<div class="msg model">${body}</div>${m.data?.update ? updateHtml(m, i) : ""}${m.data?.visit ? `<div class="card slim">${icon("check")}<span>${esc(rxId(m.data.seq))}</span><a class="btn small" href="#/v/${esc(m.data.visit)}">Open</a><button class="btn small" data-do="print-visit" data-id="${esc(m.data.visit)}">${icon("printer")}Print</button></div>` : ""}`;
@@ -115,6 +127,7 @@ function updateHtml(m, i) {
   const { update, status, rows: saved } = m.data;
   if (status === "dismissed") return `<div class="card done"><p class="muted small">Change dismissed</p></div>`;
   if (status === "saved" && !saved?.length) return ""; // a prescription: its own line follows
+  if (C.draft?.msg === m) return ""; // shown as the open draft
   if (status === "saved") return `<div class="card done"><p class="muted small">${icon("check")}Saved</p><ul class="rows">${saved.map(rowHtml).join("")}</ul></div>`;
   const u = normalizeUpdate(update);
   if (touchesRx(u) || u.correct) return C.draft ? "" : `<div class="card"><p>This prescription change was not saved.</p><div class="row"><button class="btn primary small" data-do="reopen" data-i="${i}">Open it</button><button class="btn small" data-do="dismiss" data-i="${i}">Dismiss</button></div></div>`;
@@ -132,9 +145,9 @@ const candidates = (ms, act) => `<div class="cands">${ms.map((m, i) => `<button 
 function askHtml() {
   const { who: w, matches: ms, photo } = C.ask, name = esc(w.name || "another patient"), here = esc(C.patient.name || "this patient");
   const stay = `<button class="btn" data-do="switch-stay">No, this is ${here}</button>`;
-  return `${photo ? `<div class="msg user photo-msg"><img src="${esc(photo)}" alt="Prescription photo" /></div>` : `<div class="msg user">${esc(C.ask.text)}</div>`}
+  return `${photo ? `<div class="msg user photo-msg"><img src="${esc(photo)}" alt="Prescription photo" /></div>` : C.ask.scribe ? "" : `<div class="msg user">${esc(C.ask.text)}</div>`}
   <div class="card ask">${icon("user")}<div>
-    <p><strong>This is not ${here}.</strong> ${!ms.length ? `${name} looks like a new patient. Move to a new chat?` : ms.length === 1 ? `${esc(who(ms[0].patient))} is already on record. Switch to their chat?` : `${name} might already be in our records. Who is it?`}</p>
+    <p><strong>${C.ask.scribe ? `The recording is not about ${here}.` : `This is not ${here}.`}</strong> ${!ms.length ? `${name} looks like a new patient. Move to a new chat?` : ms.length === 1 ? `${esc(who(ms[0].patient))} is already on record. Switch to their chat?` : `${name} might already be in our records. Who is it?`}</p>
     ${ms.length > 1 ? candidates(ms, "switch-to") : ms.length ? `<p class="muted small">${esc(about(ms[0].patient))}${ms[0].patient.last_visit ? ` · last visit ${esc(dmy(ms[0].patient.last_visit))}` : ""}</p>` : ""}
     <div class="row">${ms.length === 1 ? `<button class="btn primary" data-do="switch-to" data-i="0">Yes, switch</button>` : ""}
       <button class="btn ${ms.length ? "" : "primary"}" data-do="switch-new">${!ms.length ? "Yes, new chat" : ms.length > 1 ? "New patient with the same name" : "New patient"}</button>${stay}</div></div></div>`;
@@ -163,6 +176,7 @@ function draftHtml() {
     ${v.history.length ? `<h4>History</h4><ul>${v.history.map(lineHtml("history")).join("")}</ul>` : ""}
     ${notes.length ? `<div class="note warn">${icon("alert")}<div>${notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div></div>` : ""}
     ${missedHtml(d.missed)}
+    ${redHtml(d)}
     <div class="row">
       <button class="btn primary" data-do="save-draft" ${unanswered(d) ? "disabled" : ""}>${icon("check")}Save${to ? ` to ${esc(to)}` : ""}</button>
       <button class="btn" data-do="print-draft" ${unanswered(d) ? "disabled" : ""}>${icon("printer")}Print</button>
@@ -172,20 +186,20 @@ function draftHtml() {
 }
 
 // ---------- Talking to the AI ----------
-async function say(text, { same = false, review = null, heard = false } = {}) {
+async function say(text, { same = false, review = null, heard = false, scribe = null } = {}) {
   const me = C;
-  if ((!text && !review) || me.busy) return;
+  if ((!text && !review && !scribe) || me.busy) return;
   me.busy = true;
   me.ask = null;
-  const log = me.log.filter((m) => m.text && !m.failed).map(({ role, text: t, data }) => ({ role, text: t, data }));
+  const log = me.log.filter((m) => m.text && !m.failed).map(({ role, text: t, data }) => ({ role, text: data?.recording ? `(Recorded appointment)\n${transcriptText(me.recs[data.recording]?.parts ?? [])}` : t, data }));
   const out = { role: "model", text: "" };
   const mine = { role: "user", text };
-  me.log.push(...(review ? [out] : [mine, out]));
+  me.log.push(...(review || scribe ? [out] : [mine, out]));
   renderLog();
   const bubble = [...$("chat-log").querySelectorAll(".msg.model")].at(-1);
   let update = null, other = null;
   try {
-    const r = await send(`chat${me.patient ? `?patient=${me.patient.id}` : ""}`, "POST", { text, same, review: review ?? undefined, draft: me.draft ? { patient: me.draft.patient, visit: me.draft.visit } : undefined, log: me.patient ? undefined : log });
+    const r = await send(`chat${me.patient ? `?patient=${me.patient.id}` : ""}`, "POST", { text, same, review: review ?? undefined, scribe: scribe ?? undefined, draft: me.draft ? { patient: me.draft.patient, visit: me.draft.visit } : undefined, log: me.patient ? undefined : log });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
     for (let buf = "", done = false, value; !done; ) {
@@ -203,7 +217,7 @@ async function say(text, { same = false, review = null, heard = false } = {}) {
     if (!out.text && !other) Object.assign(out, { text: "No answer came back. Please ask again.", failed: true });
   } catch (e) {
     Object.assign(out, { text: e.message, failed: true });
-    if (me === C && !review && !$("chat-q").value) { $("chat-q").value = text; spoken = heard; mine.failed = true; } // nothing typed is lost
+    if (me === C && !review && !scribe && !$("chat-q").value) { $("chat-q").value = text; spoken = heard; mine.failed = true; } // nothing typed is lost
   } finally {
     me.busy = false;
   }
@@ -212,8 +226,9 @@ async function say(text, { same = false, review = null, heard = false } = {}) {
     if (other) {
       me.log = me.log.filter((m) => m !== out && m !== mine);
       const { matches } = await api("match", { method: "POST", body: other });
-      me.ask = { who: other, matches: matches.filter((m) => m.patient.id !== me.patient.id), text, heard };
-    } else if (update) await takeUpdate(update, out, heard);
+      me.ask = { who: other, matches: matches.filter((m) => m.patient.id !== me.patient.id), text, heard, scribe };
+      if (scribe) me.scribe = scribe; // moves along with the recording if the doctor switches
+    } else if (update) await takeUpdate(update, out, heard, !!scribe);
   } catch (e) { toast(e.message, true); }
   if (me !== C) return;
   renderLog();
@@ -221,8 +236,8 @@ async function say(text, { same = false, review = null, heard = false } = {}) {
   if (me.draft && !update) [...$("chat-log").querySelectorAll(".msg.model")].at(-1)?.scrollIntoView({ block: "start" });
 }
 
-async function takeUpdate(u, m, heard = false) {
-  if (!C.draft && C.patient && !touchesRx(u) && !u.correct) { m.data = { update: u }; return; } // a small card of its own
+async function takeUpdate(u, m, heard = false, scribe = false) {
+  if (!C.draft && C.patient && !touchesRx(u) && !u.correct && !scribe) { m.data = { update: u }; return; } // a small card of its own
   if (!C.draft) {
     if (C.patient) {
       startDraft(u.correct);
@@ -230,7 +245,7 @@ async function takeUpdate(u, m, heard = false) {
     } else C.draft = { ...blankEditor(), inChat: true };
   }
   const d = C.draft, r = applyUpdate(d, u, heard);
-  Object.assign(d, { patient: r.patient, visit: r.visit, missed: r.missed, dirty: true });
+  Object.assign(d, { patient: r.patient, visit: r.visit, missed: r.missed, dirty: true, ...(scribe ? { conflicts: u.conflicts } : {}) });
   await nameCheck(d);
 }
 /** Who a new patient's draft could be. After "New patient" the first answer is already known. */
@@ -305,10 +320,15 @@ export async function draftSaved(d, r, isNew = true) {
 $("photo-input").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
-  if (!file) return;
+  if (file) await readPhoto(await shrink(file).catch(() => null));
+});
+$("photo-input").addEventListener("cancel", () => { if (C.scribe) runScribe(C.scribe); }); // no photo after Done after all
+
+/** Reads a prescription photo into the chat: from this device, or from a phone by QR code. */
+export async function readPhoto(photo) {
   const me = C;
   try {
-    const photo = await shrink(file);
+    if (!photo) throw new Error("This photo could not be opened.");
     me.ask = null;
     me.reading = photo;
     renderLog();
@@ -320,8 +340,23 @@ $("photo-input").addEventListener("change", async (e) => {
     if (me !== C) return;
     me.log.push({ role: "model", text: `${err.message} Take the photo again when ready.`, failed: true });
     renderLog();
+    if (me.scribe) await runScribe(me.scribe); // the conversation is still written up
   }
-});
+}
+
+/** After a recorded appointment: the AI goes through the conversation as the doctor's scribe. */
+export async function runScribe(id) {
+  C.scribe = null;
+  const rec = C.recs[id];
+  if (rec && !rec.parts.some((p) => p.lines.some((l) => !l.aside))) return toast("Nothing about the patient was said in the recording.", true);
+  await say("", { scribe: id, heard: true });
+}
+
+/** Crucial details still missing, and where the conversation and the photo disagree: reminders in red. */
+function redHtml(d) {
+  const items = [...missingDetails(d.patient, d.visit), ...(d.conflicts ?? []).map((c) => `Check: ${c}`)];
+  return items.length ? `<div class="red-list" role="note"><p>${icon("alert")}<strong>Missing or to check</strong></p><ul>${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
+}
 
 async function usePhoto(photo, reading, matches, sure = false) {
   if (C.patient && !sure && !samePerson(reading.patient, C.patient)) {
@@ -336,6 +371,7 @@ async function usePhoto(photo, reading, matches, sure = false) {
   C.draft = d;
   await nameCheck(d);
   renderLog();
+  if (C.scribe) await runScribe(C.scribe);
 }
 
 // ---------- Voice messages ----------
@@ -370,6 +406,7 @@ function renderVoice() {
 
 async function startVoice() {
   if (voice) return;
+  if (recordingNow()) return toast("The appointment is being recorded. Pause or finish it first.", true);
   if (C.busy || C.reading) return toast("One moment, still working on the last one.", true);
   const type = ["audio/webm;codecs=opus", "audio/mp4"].find((t) => window.MediaRecorder?.isTypeSupported(t)); // iPhones record mp4
   if (!navigator.mediaDevices || !type) return toast("This browser can't record. Open the app in Chrome or Safari.", true);
@@ -469,10 +506,13 @@ $("details").addEventListener("submit", async (e) => {
 });
 
 // ---------- Events ----------
+// The photo after Done was someone else's: the recording goes along with it, and the scribe runs there.
+const moveRecording = () => (C.scribe ? { scribe: C.scribe, log: [{ role: "model", text: "(Recorded appointment)", data: { recording: C.scribe } }] } : {});
 const pickPhoto = () => (C.draft ? toast("Save or discard the prescription on screen first.", true) : C.busy || C.reading ? toast("One moment, still working on the last one.", true) : $("photo-input").click());
 // Only one prescription can be open, so switching patients drops an unsaved one.
 const mayLeave = () => !C.draft || confirm(`The unsaved prescription for ${C.patient?.name || "this patient"} will be lost. Switch anyway?`);
 const actions = {
+  ...recActions,
   photo: pickPhoto,
   "new-chat": newChat,
   prescription() {
@@ -497,11 +537,17 @@ const actions = {
   alt: (b) => { Object.assign(C.draft.visit[b.dataset.key][b.dataset.i], { text: b.dataset.text, conf: 1 }); },
   "same-yes": (b) => go(C.draft.matches[b.dataset.i].patient.id, { draft: C.draft, log: C.log }),
   "same-new": () => { C.draft.answered = true; },
-  "switch-to": (b) => { if (!mayLeave()) return; const { matches, photo, reading, text, heard } = C.ask; go(matches[b.dataset.i].patient.id, { photo, reading, text, heard }); },
-  "switch-new": () => { if (!mayLeave()) return; const { photo, reading, text, heard } = C.ask; go(null, { photo, reading, text, heard, isNew: true }); },
+  "switch-to": (b) => { if (!mayLeave()) return; const { matches, photo, reading, text, heard } = C.ask; go(matches[b.dataset.i].patient.id, { photo, reading, text, heard, ...moveRecording() }); },
+  async "switch-new"() {
+    if (!mayLeave()) return;
+    const { photo, reading, text, heard } = C.ask, move = moveRecording();
+    if (move.scribe) { await api(`recordings/${move.scribe}`, { method: "PATCH", body: { detach: true } }); keepOpen(move.scribe); }
+    go(null, { photo, reading, text, heard, isNew: true, ...move });
+  },
   async "switch-stay"() {
-    const { photo, reading, text, heard } = C.ask;
+    const { photo, reading, text, heard, scribe } = C.ask;
     C.ask = null;
+    if (scribe && !reading) { C.scribe = null; return say("", { scribe, heard, same: true }); }
     if (reading) await usePhoto(photo, reading, [], true);
     else await say(text, { same: true, heard });
   },
