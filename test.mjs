@@ -160,7 +160,7 @@ assert.deepEqual(missingDetails({}, { rx: [] }), ["Name", "Age", "Sex", "Weight"
 assert.deepEqual(missingDetails(pt, { weight: "58", diagnosis: "Ca", rx: [{ text: "Calcium tablet 1+0+0" }, { text: "Adv: tablets after meals" }] }), ["Strength of Calcium", "How long: Calcium"]);
 assert.equal(transcriptText([{ lines: [{ who: "doctor", text: "কী সমস্যা?" }, { who: "other", text: "Sir, bed 4", aside: true }] }, { lines: [{ who: "patient", text: "বমি ভাব" }] }]), "Doctor: কী সমস্যা?\nPatient: বমি ভাব");
 assert.deepEqual(normalizeUpdate({ conflicts: ["Seclo: 20 mg said, 40 mg written"] }).conflicts, ["Seclo: 20 mg said, 40 mg written"]);
-assert.deepEqual(normalizeUpdate({ conflicts: ["Emistat: 8 mg 1+0+1 5 d said, 8 mg 1+0+1 5 d written"] }).conflicts, []);
+assert.deepEqual(normalizeUpdate({ conflicts: ["Emistat: 8 mg 1+0+1 5 d said, 8 mg 1+0+1 5 d written", "Letrol: dose not specified in speech, cont. written"] }).conflicts, []);
 assert.deepEqual(normalizeUpdate({ conflicts: [{ medicine: "Seclo", detail: "20 mg said, 40 mg written" }] }).conflicts, ["Seclo: 20 mg said, 40 mg written"]);
 const talk = "Doctor: Letrol আগের মতো চলবে\nDoctor: আর ক্যালসিয়াম ট্যাবলেট প্রতিদিন একটা খাবেন\nDoctor: Calcium 500 mg daily";
 assert.equal(dropUnsaidContinue("Calcium tablet 1+0+0 x cont.", talk), "Calcium tablet 1+0+0");

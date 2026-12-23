@@ -354,7 +354,7 @@ export function normalizeUpdate(u = {}) {
   return {
     patient, weight: weight && bsa(weight) ? weight : null, diagnosis: str(u?.diagnosis), concomitant_disease: str(u?.concomitant_disease),
     history_add: list(u?.history_add), history_remove: list(u?.history_remove), rx_add: list(u?.rx_add), rx_remove: list(u?.rx_remove), rx_ai: list(u?.rx_ai),
-    rx_clear: u?.rx_clear === true, prescription: u?.prescription === true, correct: str(u?.correct), conflicts: list(arr(u?.conflicts).map((c) => (c && typeof c === "object" ? Object.values(c).join(": ") : c))).filter((c) => { const m = /:\s*(.+?)\s+said,\s*(.+?)\s+written/i.exec(c); return !m || lineKey(m[1]) !== lineKey(m[2]); }), // "X said, X written" is no difference
+    rx_clear: u?.rx_clear === true, prescription: u?.prescription === true, correct: str(u?.correct), conflicts: list(arr(u?.conflicts).map((c) => (c && typeof c === "object" ? Object.values(c).join(": ") : c))).filter((c) => { const m = /:\s*(.+?)\s+said,\s*(.+?)\s+written/i.exec(c); return !m || lineKey(m[1]) !== lineKey(m[2]); }).filter((c) => !/\bnot (specified|mentioned|said|stated|discussed)|unspecified|no dose (given|said)/i.test(c)), // "X said, X written" and "not mentioned" are no difference
   };
 }
 const numbers = (t) => String(t).replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)*/g)?.map((n) => n.replace(/\s/g, "")) ?? [];
