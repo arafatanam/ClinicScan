@@ -237,6 +237,7 @@ async function say(text, { same = false, review = null, heard = false, scribe = 
 }
 
 async function takeUpdate(u, m, heard = false, scribe = false) {
+  if (scribe) u = { ...u, rx_ai: [] }; // from the recording, so marked as heard: names can sound alike
   if (!C.draft && C.patient && !touchesRx(u) && !u.correct && !scribe) { m.data = { update: u }; return; } // a small card of its own
   if (!C.draft) {
     if (C.patient) {
